@@ -10,7 +10,10 @@ import { AlertRouter } from "./alert/router";
 import { Pipeline } from "./pipeline";
 import { EndpointManager } from "./chain/endpoints";
 import { Collector } from "./chain/collector";
-import { getAccount, getCurrencyBalance, getCodeHash, getTableRows } from "./chain/client";
+import { getAccount, getCurrencyBalance, getCodeHash, getTableRows, getAbi } from "./chain/client";
+import { ShipClient, type ShipActionEvent } from "./chain/ship";
+import type { Abi } from "./chain/antelope";
+import type { HyperionAction } from "./chain/decoder";
 import { RULE_DOCS } from "./detect/ruleDocs";
 import { ScamEngine } from "./scam/engine";
 import { buildScamApi } from "./scam/api";
@@ -95,8 +98,54 @@ async function main() {
     await pipeline.persistCursor();
   }, startAfter, undefined, metrics);
 
+  // ---- Genuine SHIP live source (ChainInfra via tunnel), guarded by ship.enabled ----
+  // Feeds the SAME de-duplicated pipeline as Hyperion (dedup by global_sequence), so SHIP
+  // provides low-latency primary freshness while Hyperion remains backfill/fallback.
+  let ship: ShipClient | undefined;
+  if (cfg.chain.ship?.enabled) {
+    const abiCache = new Map<string, Abi>();
+    const cursor2 = await store.getCursor();
+    const startBlock = Math.max(1, (cursor2?.lastBlockNum ?? endpoints.maxLib()) - (cfg.chain.ship.warmStartLookbackBlocks ?? 0));
+    ship = new ShipClient(
+      { url: cfg.chain.ship.url, chainId: cfg.chain.chainId, startBlock, fetchDeltas: cfg.chain.ship.fetchDeltas, maxMessagesInFlight: cfg.chain.ship.maxMessagesInFlight },
+      {
+        onStatus: (chainIdOk, head, lib) => {
+          metrics.setGauge("xpr_sentinel_ship_connected", chainIdOk ? 1 : 0);
+          metrics.setGauge("xpr_sentinel_ship_head_block", head);
+          metrics.setGauge("xpr_sentinel_ship_lib_block", lib);
+        },
+        getContractAbi: (acct) => abiCache.get(acct),
+        onError: () => metrics.inc("xpr_sentinel_ship_errors_total"),
+        onBlock: async (b) => {
+          metrics.setGauge("xpr_sentinel_ship_source_block", b.thisBlock.block_num);
+          metrics.setGauge("xpr_sentinel_ship_reconnects", ship?.reconnects ?? 0);
+          for (const a of b.actions) {
+            if (a.decoded) metrics.inc("xpr_sentinel_ship_decoded_actions_total");
+            else metrics.inc("xpr_sentinel_ship_undecodable_actions_total");
+            await pipeline.processAction(shipToHyperion(a, b.lib), { endpointName: "ship:chaininfra", retrievedAt: new Date().toISOString(), libBlock: b.lib, polledContract: a.account });
+          }
+          for (const sig of engine.promote(b.lib)) await router.route(sig);
+          await pipeline.persistCursor();
+        },
+      },
+    );
+    // lazily populate contract ABIs for monitored contracts via a healthy nodeos endpoint
+    void (async () => {
+      const ep = endpoints.pick();
+      if (!ep) return;
+      for (const c of cfg.monitoredContracts) {
+        try { const res = await getAbi(ep.url, c); if (res?.abi) abiCache.set(c, res.abi as Abi); } catch { /* ignore */ }
+      }
+    })();
+    ship.start();
+    log.info("SHIP live source enabled", { url: cfg.chain.ship.url, startBlock });
+  } else {
+    log.info("SHIP disabled (pending ChainInfra tunnel/key validation) — running on Hyperion", {});
+  }
+
   const shutdown = async (sig: string) => {
     log.info("graceful shutdown", { signal: sig });
+    ship?.stop();
     collector.stop();
     await pipeline.persistCursor().catch(() => {});
     await api.close().catch(() => {});
@@ -129,7 +178,33 @@ function registerMetricHelp(m: Metrics): Metrics {
   m.registerHelp("xpr_sentinel_evidence_bundle_failures_total", "Evidence bundle write failures");
   m.registerHelp("xpr_sentinel_scam_campaigns_total", "Scam campaigns detected");
   m.registerHelp("xpr_sentinel_phishing_memos_total", "Phishing memos detected");
+  m.registerHelp("xpr_sentinel_ship_connected", "SHIP connected with chain-id verified (1/0)");
+  m.registerHelp("xpr_sentinel_ship_source_block", "Latest block received via SHIP");
+  m.registerHelp("xpr_sentinel_ship_head_block", "SHIP-reported head block");
+  m.registerHelp("xpr_sentinel_ship_lib_block", "SHIP-reported last-irreversible block");
+  m.registerHelp("xpr_sentinel_ship_reconnects", "SHIP reconnect count");
+  m.registerHelp("xpr_sentinel_ship_errors_total", "SHIP errors");
+  m.registerHelp("xpr_sentinel_ship_decoded_actions_total", "SHIP actions decoded with a contract ABI");
+  m.registerHelp("xpr_sentinel_ship_undecodable_actions_total", "SHIP actions kept as raw hex (no ABI)");
+  m.registerHelp("xpr_sentinel_alerts_rate_limited_total", "Alerts whose network delivery was rate-limited");
+  m.registerHelp("xpr_sentinel_alerts_suppressed_total", "Alerts suppressed by the kill switch");
   return m;
+}
+
+/** Map a SHIP-decoded action to the HyperionAction shape the pipeline/decoder consume. */
+function shipToHyperion(a: ShipActionEvent, _lib: number): HyperionAction {
+  return {
+    "@timestamp": a.blockTime,
+    timestamp: a.blockTime,
+    block_num: a.blockNum,
+    block_id: a.blockId,
+    trx_id: a.trxId,
+    act: { account: a.account, name: a.name, authorization: a.authorization, data: a.decoded ?? { __raw_hex: a.dataHex } },
+    receipts: [{ receiver: a.receiver, global_sequence: a.globalSequence }],
+    global_sequence: a.globalSequence,
+    action_ordinal: a.actionOrdinal,
+    creator_action_ordinal: a.creatorActionOrdinal,
+  } as HyperionAction;
 }
 
 /** Live evidence enrichment: pull account/abi/table/balance via best endpoint. Best-effort. */

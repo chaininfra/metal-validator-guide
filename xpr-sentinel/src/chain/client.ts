@@ -61,3 +61,7 @@ export async function getTableRows(base: string, req: Record<string, unknown>, t
 export async function getCodeHash(base: string, account: string, timeoutMs?: number): Promise<any> {
   return httpJson(`${base}/v1/chain/get_code_hash`, { method: "POST", body: JSON.stringify({ account_name: account }), timeoutMs });
 }
+
+export async function getAbi(base: string, account: string, timeoutMs?: number): Promise<any> {
+  return httpJson(`${base}/v1/chain/get_abi`, { method: "POST", body: JSON.stringify({ account_name: account }), timeoutMs });
+}

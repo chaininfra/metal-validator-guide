@@ -17,19 +17,24 @@ services:
 
   sentinel:
     environment:
-      SENTINEL_ENV: shadow
-      ALERT_MODE: test
+      # PRODUCTION alert-only. Fail-closed if any prohibited capability is enabled.
+      SENTINEL_ENV: production
+      ALERT_MODE: production
+      ALERTS_ENABLED: ${ALERTS_ENABLED:-true}
       ALLOW_TRANSACTION_BROADCAST: "false"
       ALLOW_AUTOMATED_CONTAINMENT: "false"
+      ALLOW_ACCOUNT_BLOCKING: "false"
+      ALLOW_CONTRACT_PAUSE: "false"
+      ALLOW_ASSET_MOVEMENT: "false"
       DOMAIN_DIRECT_FETCH: "false"
       XPR_API_HOST: "0.0.0.0"        # inside the container; host binding restricted below
       XPR_EVIDENCE_DIR: /app/evidence
       LOG_LEVEL: info
-      # Test-alert destination (shadow-only). Values come from deploy/.env via --env-file.
-      # PagerDuty is never wired in shadow mode.
+      # Production alert destination (Telegram). Values come from deploy/.env via --env-file.
       XPR_TELEGRAM_BOT_TOKEN: ${XPR_TELEGRAM_BOT_TOKEN:-}
       XPR_TELEGRAM_CHAT_ID: ${XPR_TELEGRAM_CHAT_ID:-}
-      XPR_TEST_ALERT_WEBHOOK_URL: ${XPR_TEST_ALERT_WEBHOOK_URL:-}
+      # SHIP (ChainInfra via tunnel). Enabled only after the tunnel/key is validated live.
+      XPR_SHIP_ENABLED: ${XPR_SHIP_ENABLED:-false}
     # Bind the read-only API to LOCALHOST on the host by default.
     # Reach it via SSH tunnel or a private/VPN interface (change 127.0.0.1 to the VPN IP).
     # `!override` REPLACES the base file's port list (Compose merges lists by append otherwise).

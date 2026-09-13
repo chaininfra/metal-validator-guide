@@ -11,14 +11,18 @@ function cfg() {
 }
 
 describe("shadow-mode controls", () => {
-  it("defaults to shadow + test mode", () => {
+  it("ships with production mode and all prohibited capabilities disabled", () => {
     const c = loadConfig();
-    expect(c.pilot.env).toBe("shadow");
-    expect(c.pilot.alertMode).toBe("test");
+    expect(c.pilot.env).toBe("production");
+    expect(c.pilot.alertMode).toBe("production");
+    expect(c.pilot.alertsEnabled).toBe(true);
     expect(c.pilot.allowTransactionBroadcast).toBe(false);
     expect(c.pilot.allowAutomatedContainment).toBe(false);
+    expect(c.pilot.allowAccountBlocking).toBe(false);
+    expect(c.pilot.allowContractPause).toBe(false);
+    expect(c.pilot.allowAssetMovement).toBe(false);
     expect(c.pilot.domainDirectFetch).toBe(false);
-    expect(shadowBanner(c)).toContain("SHADOW");
+    expect(shadowBanner(c)).toContain("PRODUCTION");
   });
 
   it("fails closed if any prohibited capability is enabled", () => {
@@ -30,12 +34,19 @@ describe("shadow-mode controls", () => {
     expect(() => assertSafePilot(c)).toThrow(/FAIL CLOSED/);
   });
 
+  it("fails closed on the new prohibited capabilities (account-block / contract-pause / asset-move)", () => {
+    for (const k of ["allowAccountBlocking","allowContractPause","allowAssetMovement"] as const) {
+      const c = cfg(); (c.pilot as any)[k] = true;
+      expect(() => assertSafePilot(c)).toThrow(/FAIL CLOSED/);
+    }
+  });
+
   it("permits startup with the safe defaults", () => {
     expect(() => assertSafePilot(cfg())).not.toThrow();
   });
 
   it("in shadow mode NEVER wires PagerDuty (production paging), but allows test Telegram/Slack/webhook", () => {
-    const c = cfg();
+    const c = cfg(); c.pilot.env = "shadow"; c.pilot.alertMode = "test";
     c.alerts.slackWebhookUrl = "https://hooks.slack.com/services/T/B/x";
     c.alerts.pagerduty.routingKey = "R123";
     c.alerts.telegram = { botToken: "bot1:AAA", chatId: "1" };
@@ -51,7 +62,7 @@ describe("shadow-mode controls", () => {
   });
 
   it("in shadow mode with only a test Telegram configured, routes to Telegram (and not PagerDuty)", () => {
-    const c = cfg();
+    const c = cfg(); c.pilot.env = "shadow"; c.pilot.alertMode = "test";
     c.alerts.telegram = { botToken: "bot1:AAA", chatId: "1" };
     c.alerts.pagerduty.routingKey = "R123";
     const r = new AlertRouter(c, new DetectionState(undefined, undefined, c.detection.windows));

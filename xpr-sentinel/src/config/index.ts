@@ -6,6 +6,9 @@ const EndpointSchema = z.object({
   name: z.string(),
   url: z.string().url(),
   priority: z.number().int().nonnegative(),
+  capabilities: z.array(z.enum(["hyperion", "nodeos", "ship", "health"])).optional(),
+  note: z.string().optional(),
+  authHeaderEnv: z.string().optional(), // name of an env var holding an auth header value (never the value itself)
 });
 
 const ConfigSchema = z.object({
@@ -22,6 +25,14 @@ const ConfigSchema = z.object({
       maxMs: z.number().int().positive(),
       factor: z.number().positive(),
     }),
+    ship: z.object({
+      enabled: z.boolean(),
+      url: z.string(),
+      fetchDeltas: z.boolean(),
+      maxMessagesInFlight: z.number().int().positive(),
+      warmStartLookbackBlocks: z.number().int().nonnegative(),
+      note: z.string().optional(),
+    }).optional(),
   }),
   monitoredContracts: z.array(z.string()).min(1),
   detection: z.object({
@@ -76,6 +87,7 @@ const ConfigSchema = z.object({
     telegram: z.object({ botToken: z.string(), chatId: z.string() }),
     pagerduty: z.object({ routingKey: z.string() }),
     retry: z.object({ maxAttempts: z.number().int().positive(), baseMs: z.number().int().positive(), maxMs: z.number().int().positive() }),
+    rateLimit: z.object({ maxPerMinute: z.number().int().positive(), maxPerIncidentPerHour: z.number().int().positive() }).optional(),
   }),
   storage: z.object({
     driver: z.enum(["memory", "postgres"]),
@@ -85,9 +97,13 @@ const ConfigSchema = z.object({
   api: z.object({ host: z.string(), port: z.number().int().min(1).max(65535) }),
   pilot: z.object({
     env: z.enum(["shadow", "production"]),
-    alertMode: z.enum(["test", "live"]),
+    alertMode: z.enum(["test", "live", "production"]),
+    alertsEnabled: z.boolean().default(true),
     allowTransactionBroadcast: z.boolean(),
     allowAutomatedContainment: z.boolean(),
+    allowAccountBlocking: z.boolean().default(false),
+    allowContractPause: z.boolean().default(false),
+    allowAssetMovement: z.boolean().default(false),
     domainDirectFetch: z.boolean(),
     testAlertWebhookUrl: z.string(),
   }),
@@ -126,6 +142,7 @@ const ConfigSchema = z.object({
     }),
     thresholds: z.object({ confirmed: z.number(), high: z.number(), suspicious: z.number(), unverified: z.number() }),
     rewardMismatchUsd: z.number(),
+    campaignUpdateRecipientThresholds: z.array(z.number().int().positive()).optional(),
   }),
 });
 
@@ -157,11 +174,17 @@ function applyEnvOverrides(cfg: Config): Config {
   if (e.XPR_PHISHTANK_ENABLED === "true") cfg.scam.reputation.phishtankEnabled = true;
   // ---- pilot / shadow-mode controls (env-driven) ----
   if (e.SENTINEL_ENV === "shadow" || e.SENTINEL_ENV === "production") cfg.pilot.env = e.SENTINEL_ENV;
-  if (e.ALERT_MODE === "test" || e.ALERT_MODE === "live") cfg.pilot.alertMode = e.ALERT_MODE;
+  if (e.ALERT_MODE === "test" || e.ALERT_MODE === "live" || e.ALERT_MODE === "production") cfg.pilot.alertMode = e.ALERT_MODE;
+  if (e.ALERTS_ENABLED !== undefined) cfg.pilot.alertsEnabled = e.ALERTS_ENABLED === "true";
   if (e.ALLOW_TRANSACTION_BROADCAST !== undefined) cfg.pilot.allowTransactionBroadcast = e.ALLOW_TRANSACTION_BROADCAST === "true";
   if (e.ALLOW_AUTOMATED_CONTAINMENT !== undefined) cfg.pilot.allowAutomatedContainment = e.ALLOW_AUTOMATED_CONTAINMENT === "true";
+  if (e.ALLOW_ACCOUNT_BLOCKING !== undefined) cfg.pilot.allowAccountBlocking = e.ALLOW_ACCOUNT_BLOCKING === "true";
+  if (e.ALLOW_CONTRACT_PAUSE !== undefined) cfg.pilot.allowContractPause = e.ALLOW_CONTRACT_PAUSE === "true";
+  if (e.ALLOW_ASSET_MOVEMENT !== undefined) cfg.pilot.allowAssetMovement = e.ALLOW_ASSET_MOVEMENT === "true";
   if (e.DOMAIN_DIRECT_FETCH !== undefined) cfg.pilot.domainDirectFetch = e.DOMAIN_DIRECT_FETCH === "true";
   if (e.XPR_TEST_ALERT_WEBHOOK_URL) cfg.pilot.testAlertWebhookUrl = e.XPR_TEST_ALERT_WEBHOOK_URL;
+  if (e.XPR_SHIP_ENABLED !== undefined && cfg.chain.ship) cfg.chain.ship.enabled = e.XPR_SHIP_ENABLED === "true";
+  if (e.XPR_SHIP_URL && cfg.chain.ship) cfg.chain.ship.url = e.XPR_SHIP_URL;
   return cfg;
 }
 
@@ -174,6 +197,9 @@ export function assertSafePilot(cfg: Config): void {
   const violations: string[] = [];
   if (cfg.pilot.allowTransactionBroadcast) violations.push("ALLOW_TRANSACTION_BROADCAST=true");
   if (cfg.pilot.allowAutomatedContainment) violations.push("ALLOW_AUTOMATED_CONTAINMENT=true");
+  if (cfg.pilot.allowAccountBlocking) violations.push("ALLOW_ACCOUNT_BLOCKING=true");
+  if (cfg.pilot.allowContractPause) violations.push("ALLOW_CONTRACT_PAUSE=true");
+  if (cfg.pilot.allowAssetMovement) violations.push("ALLOW_ASSET_MOVEMENT=true");
   if (cfg.pilot.domainDirectFetch) violations.push("DOMAIN_DIRECT_FETCH=true");
   if (violations.length > 0) {
     throw new Error(

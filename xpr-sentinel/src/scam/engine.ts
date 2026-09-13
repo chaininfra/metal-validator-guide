@@ -21,6 +21,7 @@ interface CampaignInternal extends Campaign {
   amounts: bigint[];
   lastSeenMs: number;
   emittedSeverity: string;
+  crossedThresholds: Set<number>;
 }
 
 const RESURGENCE_GAP_MS = 6 * 3600 * 1000;
@@ -92,7 +93,7 @@ export class ScamEngine {
         classification: "insufficient-evidence", severity: "INFORMATIONAL", score: 0, confidence: 0,
         scoreBreakdown: {}, reasons: [], signals: [], domainVerdict: null, domainReputation: null,
         symbolStatus: "UNKNOWN", sampleTransactions: [],
-        recipients: new Set(), recipientTimes: [], amounts: [], lastSeenMs: tMs, emittedSeverity: "INFORMATIONAL",
+        recipients: new Set(), recipientTimes: [], amounts: [], lastSeenMs: tMs, emittedSeverity: "INFORMATIONAL", crossedThresholds: new Set(),
       };
       this.campaigns.set(id, c);
     }
@@ -206,6 +207,21 @@ export class ScamEngine {
       if (c.emittedSeverity === "INFORMATIONAL") this.metrics.incCampaigns();
     }
     if (signals.length > 0) c.emittedSeverity = c.severity;
+
+    // Recipient-threshold campaign UPDATES (anti-storm): only for already-alerted HIGH+ campaigns,
+    // and only when a NEW configured threshold is crossed (not once per transfer).
+    const thresholds = this.cfg.scam.campaignUpdateRecipientThresholds ?? [];
+    if (signals.length === 0 && sevRank(c.emittedSeverity) >= sevRank("HIGH")) {
+      const crossed = thresholds.filter((t) => c.recipientCount >= t && !c.crossedThresholds.has(t));
+      if (crossed.length > 0) {
+        for (const t of crossed) c.crossedThresholds.add(t);
+        const hi = Math.max(...crossed);
+        signals.push({ campaign: publicView(c), kind: "UPDATE", reason: `campaign reached ${hi}+ recipients (threshold crossed)` });
+      }
+    } else {
+      // keep threshold set consistent with current count so future updates only fire on NEW crossings
+      for (const t of thresholds) if (c.recipientCount >= t) c.crossedThresholds.add(t);
+    }
     return signals;
   }
 
@@ -227,8 +243,27 @@ export class ScamEngine {
         this.log.error("campaign evidence failed", { id: c.id, error: String(e) });
       }
     }
-    // In shadow/test mode route only to the test webhook (never a production one).
+    // Kill switch: no external delivery when alerts are disabled (console/JSON + evidence remain).
+    if (this.cfg.pilot.alertsEnabled === false) {
+      this.log.warn("scam alert external delivery suppressed (ALERTS_ENABLED=false); evidence preserved", { id: c.id });
+      return;
+    }
     const shadow = this.cfg.pilot.env === "shadow" || this.cfg.pilot.alertMode === "test";
+    // Production: deliver to the same production channel (Telegram) as protocol incidents.
+    if (!shadow && this.cfg.alerts.telegram.botToken && this.cfg.alerts.telegram.chatId) {
+      const dom = c.primaryDomain ? c.primaryDomain.replace(/\./g, "[.]") : "-";
+      const text = `${c.severity} — Scam/phishing campaign (${c.classification}, conf ${c.confidence})\n` +
+        `sender ${c.sender} token ${c.representativeQuantity}@${c.tokenContract} [${c.symbolStatus}]\n` +
+        `recipients ${c.recipientCount} rate ${c.transfersPerMinute}/min domain ${dom} (${c.domainVerdict})\n` +
+        `signals: ${c.signals.join(", ")}\nDo not open the URL or connect a wallet. Receiving a token != interaction.`;
+      try {
+        await postJson(`https://api.telegram.org/bot${this.cfg.alerts.telegram.botToken}/sendMessage`,
+          { chat_id: this.cfg.alerts.telegram.chatId, text }, this.cfg.alerts.retry);
+      } catch (e) {
+        this.metrics.incWebhookFailure("telegram");
+        this.log.warn("scam telegram failed", { error: String(e) });
+      }
+    }
     const url = shadow ? this.cfg.pilot.testAlertWebhookUrl : this.cfg.alerts.webhookUrl;
     if (url) {
       try {
@@ -314,11 +349,12 @@ function sevRankSeverity(s: string): number {
 
 /** Public projection: strips internal Set/array bookkeeping. */
 function publicView(c: CampaignInternal): Campaign {
-  const { recipients, recipientTimes, amounts, lastSeenMs, emittedSeverity, ...pub } = c;
+  const { recipients, recipientTimes, amounts, lastSeenMs, emittedSeverity, crossedThresholds, ...pub } = c;
   void recipients;
   void recipientTimes;
   void amounts;
   void lastSeenMs;
   void emittedSeverity;
+  void crossedThresholds;
   return { ...pub };
 }

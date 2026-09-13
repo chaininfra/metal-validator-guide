@@ -1,0 +1,24 @@
+# SHIP tunnel overlay — bring up ONLY after the dedicated key is installed on Protondr.
+#   docker compose --env-file deploy/.env \
+#     -f docker-compose.yml -f deploy/docker-compose.prod.yml -f deploy/docker-compose.ship.yml up -d
+# Then set XPR_SHIP_ENABLED=true in deploy/.env and `up -d sentinel`.
+services:
+  xpr-ssh-tunnel:
+    build: ./deploy/tunnel
+    container_name: xpr-ssh-tunnel
+    environment:
+      PROTONDR_HOST: ${PROTONDR_HOST:-15.204.53.203}
+      PROTONDR_USER: ${PROTONDR_USER:-ubuntu}
+      PROTONDR_PORT: ${PROTONDR_PORT:-22}
+    volumes:
+      # host-side protected secret dir (0700) with the dedicated key + pinned known_hosts, read-only
+      - /opt/xpr-sentinel/secrets:/secrets:ro
+    networks: [default]
+    expose: []            # NO published ports
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: "128M" }

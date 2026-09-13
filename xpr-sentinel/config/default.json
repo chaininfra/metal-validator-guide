@@ -4,15 +4,103 @@
     "explorerAccountUrl": "https://explorer.xprnetwork.org/account/",
     "explorerTxUrl": "https://explorer.xprnetwork.org/transaction/",
     "endpoints": [
-      { "name": "protonuk", "url": "https://proton.protonuk.io", "priority": 10 },
-      { "name": "eosamsterdam", "url": "https://proton.eu.eosamsterdam.net", "priority": 20 },
-      { "name": "eosiomadrid", "url": "https://proton-api.eosiomadrid.io", "priority": 30 },
-      { "name": "greymass", "url": "https://proton.greymass.com", "priority": 40 }
+      {
+        "name": "chaininfra-nodeos",
+        "url": "http://xpr-ssh-tunnel:18888",
+        "priority": 1,
+        "capabilities": [
+          "nodeos"
+        ],
+        "note": "ChainInfra Protondr nodeos via tunnel; no Hyperion here"
+      },
+      {
+        "name": "protonuk",
+        "url": "https://proton.protonuk.io",
+        "priority": 10,
+        "capabilities": [
+          "hyperion",
+          "nodeos"
+        ]
+      },
+      {
+        "name": "eosamsterdam",
+        "url": "https://proton.eu.eosamsterdam.net",
+        "priority": 20,
+        "capabilities": [
+          "hyperion",
+          "nodeos"
+        ]
+      },
+      {
+        "name": "eosiomadrid",
+        "url": "https://proton-api.eosiomadrid.io",
+        "priority": 30,
+        "capabilities": [
+          "hyperion",
+          "nodeos"
+        ]
+      },
+      {
+        "name": "greymass",
+        "url": "https://proton.greymass.com",
+        "priority": 40,
+        "capabilities": [
+          "nodeos"
+        ]
+      },
+      {
+        "name": "eosusa",
+        "url": "https://proton.eosusa.io",
+        "priority": 50,
+        "capabilities": [
+          "hyperion",
+          "nodeos"
+        ]
+      },
+      {
+        "name": "protonnz",
+        "url": "https://api.protonnz.com",
+        "priority": 60,
+        "capabilities": [
+          "hyperion",
+          "nodeos"
+        ]
+      },
+      {
+        "name": "eoscafeblock",
+        "url": "https://proton.eoscafeblock.com",
+        "priority": 70,
+        "capabilities": [
+          "hyperion",
+          "nodeos"
+        ]
+      },
+      {
+        "name": "cryptolions",
+        "url": "https://proton.cryptolions.io",
+        "priority": 80,
+        "capabilities": [
+          "hyperion",
+          "nodeos"
+        ]
+      }
     ],
     "pollIntervalMs": 1500,
     "actionsPerPoll": 200,
     "healthCheckIntervalMs": 15000,
-    "backoff": { "baseMs": 500, "maxMs": 30000, "factor": 2 }
+    "backoff": {
+      "baseMs": 500,
+      "maxMs": 30000,
+      "factor": 2
+    },
+    "ship": {
+      "enabled": false,
+      "url": "ws://xpr-ssh-tunnel:18080",
+      "fetchDeltas": false,
+      "maxMessagesInFlight": 10,
+      "warmStartLookbackBlocks": 120,
+      "note": "Genuine Antelope State-History WS. Primary live source once validated; Hyperion is backfill/fallback."
+    }
   },
   "monitoredContracts": [
     "proton.swaps",
@@ -45,12 +133,39 @@
       "toleranceAbsoluteBaseUnits": "0"
     },
     "nonPositiveActions": {
-      "proton.swaps": ["withdraw", "deposit", "liquidityadd", "liquidityrmv", "makeorder1", "takeorder1"],
-      "lending.loan": ["borrow", "redeem", "withdraw"],
-      "eosio.token": ["issue", "retire", "transfer"],
-      "xtokens": ["issue", "retire", "transfer"],
-      "xmd.token": ["issue", "retire", "transfer"],
-      "loan.token": ["issue", "retire", "transfer"]
+      "proton.swaps": [
+        "withdraw",
+        "deposit",
+        "liquidityadd",
+        "liquidityrmv",
+        "makeorder1",
+        "takeorder1"
+      ],
+      "lending.loan": [
+        "borrow",
+        "redeem",
+        "withdraw"
+      ],
+      "eosio.token": [
+        "issue",
+        "retire",
+        "transfer"
+      ],
+      "xtokens": [
+        "issue",
+        "retire",
+        "transfer"
+      ],
+      "xmd.token": [
+        "issue",
+        "retire",
+        "transfer"
+      ],
+      "loan.token": [
+        "issue",
+        "retire",
+        "transfer"
+      ]
     },
     "negativeAllowlist": [
       {
@@ -60,12 +175,39 @@
       }
     ],
     "securitySensitiveActions": {
-      "eosio": ["setcode", "setabi", "updateauth", "linkauth", "unlinkauth"],
-      "proton.swaps": ["setpaused", "stoppool", "startpool"],
-      "lending.loan": ["set.oracle", "setglobalcf", "set.enabled", "delborrow", "delshares"],
-      "blocklist": ["adduser", "removeuser", "pausebl"],
-      "eosio.msig": ["propose", "approve", "exec", "cancel"],
-      "eosio.wrap": ["exec"]
+      "eosio": [
+        "setcode",
+        "setabi",
+        "updateauth",
+        "linkauth",
+        "unlinkauth"
+      ],
+      "proton.swaps": [
+        "setpaused",
+        "stoppool",
+        "startpool"
+      ],
+      "lending.loan": [
+        "set.oracle",
+        "setglobalcf",
+        "set.enabled",
+        "delborrow",
+        "delshares"
+      ],
+      "blocklist": [
+        "adduser",
+        "removeuser",
+        "pausebl"
+      ],
+      "eosio.msig": [
+        "propose",
+        "approve",
+        "exec",
+        "cancel"
+      ],
+      "eosio.wrap": [
+        "exec"
+      ]
     }
   },
   "scoring": {
@@ -81,16 +223,33 @@
       "immediateExchangeTransfer": 30,
       "blocklistedStillMoving": 100
     },
-    "thresholds": { "critical": 100, "high": 70, "medium": 40 }
+    "thresholds": {
+      "critical": 100,
+      "high": 70,
+      "medium": 40
+    }
   },
   "alerts": {
     "console": true,
     "jsonLog": true,
     "webhookUrl": "",
     "slackWebhookUrl": "",
-    "telegram": { "botToken": "", "chatId": "" },
-    "pagerduty": { "routingKey": "" },
-    "retry": { "maxAttempts": 4, "baseMs": 250, "maxMs": 5000 }
+    "telegram": {
+      "botToken": "",
+      "chatId": ""
+    },
+    "pagerduty": {
+      "routingKey": ""
+    },
+    "retry": {
+      "maxAttempts": 4,
+      "baseMs": 250,
+      "maxMs": 5000
+    },
+    "rateLimit": {
+      "maxPerMinute": 30,
+      "maxPerIncidentPerHour": 6
+    }
   },
   "storage": {
     "driver": "memory",
@@ -104,16 +263,61 @@
     "enabled": true,
     "evidenceDir": "./evidence/scams",
     "trustedTokens": [
-      { "contract": "eosio.token", "symbol": "XPR", "precision": 4, "project": "XPR Network (native)" },
-      { "contract": "xtokens", "symbol": "XUSDC", "precision": 6, "project": "XPR bridged USDC" },
-      { "contract": "xmd.token", "symbol": "XMD", "precision": 6, "project": "Metal Dollar" },
-      { "contract": "xtokens", "symbol": "XBTC", "precision": 8, "project": "XPR bridged BTC" },
-      { "contract": "xtokens", "symbol": "XETH", "precision": 8, "project": "XPR bridged ETH" },
-      { "contract": "xtokens", "symbol": "XDOGE", "precision": 6, "project": "XPR bridged DOGE" },
-      { "contract": "xtokens", "symbol": "METAL", "precision": 8, "project": "Metal" },
-      { "contract": "loan.token", "symbol": "LOAN", "precision": 4, "project": "Metal X LOAN" }
+      {
+        "contract": "eosio.token",
+        "symbol": "XPR",
+        "precision": 4,
+        "project": "XPR Network (native)"
+      },
+      {
+        "contract": "xtokens",
+        "symbol": "XUSDC",
+        "precision": 6,
+        "project": "XPR bridged USDC"
+      },
+      {
+        "contract": "xmd.token",
+        "symbol": "XMD",
+        "precision": 6,
+        "project": "Metal Dollar"
+      },
+      {
+        "contract": "xtokens",
+        "symbol": "XBTC",
+        "precision": 8,
+        "project": "XPR bridged BTC"
+      },
+      {
+        "contract": "xtokens",
+        "symbol": "XETH",
+        "precision": 8,
+        "project": "XPR bridged ETH"
+      },
+      {
+        "contract": "xtokens",
+        "symbol": "XDOGE",
+        "precision": 6,
+        "project": "XPR bridged DOGE"
+      },
+      {
+        "contract": "xtokens",
+        "symbol": "METAL",
+        "precision": 8,
+        "project": "Metal"
+      },
+      {
+        "contract": "loan.token",
+        "symbol": "LOAN",
+        "precision": 4,
+        "project": "Metal X LOAN"
+      }
     ],
-    "allowlistDomains": ["metalx.com", "xprnetwork.org", "metallicus.com", "docs.metalx.com"],
+    "allowlistDomains": [
+      "metalx.com",
+      "xprnetwork.org",
+      "metallicus.com",
+      "docs.metalx.com"
+    ],
     "allowlistSenders": [],
     "verifiedCampaignSenders": [],
     "denylistDomains": [],
@@ -125,7 +329,11 @@
       "openphishEnabled": false,
       "cacheTtlSec": 3600
     },
-    "windows": { "tenMinRecipients": 10, "hourRecipients": 50, "dayRecipients": 250 },
+    "windows": {
+      "tenMinRecipients": 10,
+      "hourRecipients": 50,
+      "dayRecipients": 250
+    },
     "weights": {
       "externalClaimUrl": 25,
       "recipients10in10m": 25,
@@ -142,18 +350,35 @@
       "allowlistedSender": -100,
       "verifiedCampaign": -50
     },
-    "thresholds": { "confirmed": 100, "high": 70, "suspicious": 40, "unverified": 20 },
-    "rewardMismatchUsd": 100
+    "thresholds": {
+      "confirmed": 100,
+      "high": 70,
+      "suspicious": 40,
+      "unverified": 20
+    },
+    "rewardMismatchUsd": 100,
+    "campaignUpdateRecipientThresholds": [
+      10,
+      50,
+      100,
+      250,
+      500,
+      1000
+    ]
   },
   "api": {
     "host": "127.0.0.1",
     "port": 8080
   },
   "pilot": {
-    "env": "shadow",
-    "alertMode": "test",
+    "env": "production",
+    "alertMode": "production",
+    "alertsEnabled": true,
     "allowTransactionBroadcast": false,
     "allowAutomatedContainment": false,
+    "allowAccountBlocking": false,
+    "allowContractPause": false,
+    "allowAssetMovement": false,
     "domainDirectFetch": false,
     "testAlertWebhookUrl": ""
   }
