@@ -6,6 +6,7 @@ services:
   xpr-ssh-tunnel:
     build: ./deploy/tunnel
     container_name: xpr-ssh-tunnel
+    user: "${SENTINEL_UID:-0}:${SENTINEL_GID:-0}"
     environment:
       PROTONDR_HOST: ${PROTONDR_HOST:-15.204.53.203}
       PROTONDR_USER: ${PROTONDR_USER:-ubuntu}
