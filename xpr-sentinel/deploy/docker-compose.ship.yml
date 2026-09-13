@@ -4,9 +4,12 @@
 # Then set XPR_SHIP_ENABLED=true in deploy/.env and `up -d sentinel`.
 services:
   xpr-ssh-tunnel:
-    build: ./deploy/tunnel
+    build:
+      context: ./deploy/tunnel
+      args:
+        TUN_UID: ${SENTINEL_UID:-997}
+        TUN_GID: ${SENTINEL_GID:-986}
     container_name: xpr-ssh-tunnel
-    user: "${SENTINEL_UID:-0}:${SENTINEL_GID:-0}"
     environment:
       PROTONDR_HOST: ${PROTONDR_HOST:-15.204.53.203}
       PROTONDR_USER: ${PROTONDR_USER:-ubuntu}
