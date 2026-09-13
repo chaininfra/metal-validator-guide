@@ -25,6 +25,11 @@ services:
       XPR_API_HOST: "0.0.0.0"        # inside the container; host binding restricted below
       XPR_EVIDENCE_DIR: /app/evidence
       LOG_LEVEL: info
+      # Test-alert destination (shadow-only). Values come from deploy/.env via --env-file.
+      # PagerDuty is never wired in shadow mode.
+      XPR_TELEGRAM_BOT_TOKEN: ${XPR_TELEGRAM_BOT_TOKEN:-}
+      XPR_TELEGRAM_CHAT_ID: ${XPR_TELEGRAM_CHAT_ID:-}
+      XPR_TEST_ALERT_WEBHOOK_URL: ${XPR_TEST_ALERT_WEBHOOK_URL:-}
     # Bind the read-only API to LOCALHOST on the host by default.
     # Reach it via SSH tunnel or a private/VPN interface (change 127.0.0.1 to the VPN IP).
     # `!override` REPLACES the base file's port list (Compose merges lists by append otherwise).
