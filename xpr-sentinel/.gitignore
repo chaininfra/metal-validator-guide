@@ -4,5 +4,6 @@ dist/
 .env
 .env.*
 !.env.example
-evidence/
+/evidence/
+/deploy/evidence/
 coverage/
