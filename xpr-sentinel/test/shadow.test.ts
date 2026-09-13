@@ -34,19 +34,29 @@ describe("shadow-mode controls", () => {
     expect(() => assertSafePilot(cfg())).not.toThrow();
   });
 
-  it("in shadow/test mode never wires production responder sinks", () => {
+  it("in shadow mode NEVER wires PagerDuty (production paging), but allows test Telegram/Slack/webhook", () => {
     const c = cfg();
-    // even with prod secrets configured...
     c.alerts.slackWebhookUrl = "https://hooks.slack.com/services/T/B/x";
     c.alerts.pagerduty.routingKey = "R123";
     c.alerts.telegram = { botToken: "bot1:AAA", chatId: "1" };
     c.pilot.testAlertWebhookUrl = "https://test.example/hook";
     const r = new AlertRouter(c, new DetectionState(undefined, undefined, c.detection.windows));
     const names = r.sinkNames();
-    expect(names).not.toContain("slack");
+    // hard safety invariant: no production paging in shadow mode
     expect(names).not.toContain("pagerduty");
-    expect(names).not.toContain("telegram");
-    expect(names).toContain("webhook"); // the test webhook only
+    // designated test destinations are permitted
+    expect(names).toContain("webhook");
+    expect(names).toContain("slack");
+    expect(names).toContain("telegram");
+  });
+
+  it("in shadow mode with only a test Telegram configured, routes to Telegram (and not PagerDuty)", () => {
+    const c = cfg();
+    c.alerts.telegram = { botToken: "bot1:AAA", chatId: "1" };
+    c.alerts.pagerduty.routingKey = "R123";
+    const r = new AlertRouter(c, new DetectionState(undefined, undefined, c.detection.windows));
+    expect(r.sinkNames()).toContain("telegram");
+    expect(r.sinkNames()).not.toContain("pagerduty");
   });
 
   it("in production mode wires the production sinks", () => {

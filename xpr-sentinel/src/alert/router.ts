@@ -27,9 +27,16 @@ export class AlertRouter {
     if (cfg.alerts.console) this.sinks.push(new ConsoleSink());
     if (cfg.alerts.jsonLog) this.sinks.push(new JsonLogSink());
     if (this.shadow) {
-      // SHADOW/TEST: never page production responders. Route only to the test webhook (if any).
+      // SHADOW/TEST: wire ONLY the operator-designated TEST destination(s). PagerDuty is
+      // inherently production paging and is NEVER wired in shadow mode. Slack/Telegram/webhook
+      // are permitted as the single pilot test channel (operator points them at a test channel).
       if (cfg.pilot.testAlertWebhookUrl) this.sinks.push(new WebhookSink(cfg.pilot.testAlertWebhookUrl, retry));
-      this.log.info("alert router in SHADOW/TEST mode — production responder sinks disabled", { sinks: this.sinks.map((s) => s.name) });
+      if (cfg.alerts.slackWebhookUrl) this.sinks.push(new SlackSink(cfg.alerts.slackWebhookUrl, retry));
+      if (cfg.alerts.telegram.botToken && cfg.alerts.telegram.chatId) {
+        this.sinks.push(new TelegramSink(cfg.alerts.telegram.botToken, cfg.alerts.telegram.chatId, retry));
+      }
+      // PagerDuty intentionally excluded in shadow mode.
+      this.log.info("alert router in SHADOW/TEST mode — PagerDuty disabled; test destinations only", { sinks: this.sinks.map((s) => s.name) });
     } else {
       if (cfg.alerts.webhookUrl) this.sinks.push(new WebhookSink(cfg.alerts.webhookUrl, retry));
       if (cfg.alerts.slackWebhookUrl) this.sinks.push(new SlackSink(cfg.alerts.slackWebhookUrl, retry));
