@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xpr-sentinel
+  labels: { app: xpr-sentinel }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: xpr-sentinel } }
+  template:
+    metadata:
+      labels: { app: xpr-sentinel }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      initContainers:
+        - name: migrate
+          image: xpr-sentinel:latest
+          command: ["node", "dist/store/migrate.js"]
+          envFrom:
+            - secretRef: { name: xpr-sentinel-secrets }
+      containers:
+        - name: sentinel
+          image: xpr-sentinel:latest
+          ports: [{ containerPort: 8080 }]
+          envFrom:
+            - secretRef: { name: xpr-sentinel-secrets }
+          env:
+            - { name: XPR_STORAGE_DRIVER, value: "postgres" }
+            - { name: XPR_API_PORT, value: "8080" }
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: "250m", memory: "256Mi" }
+            limits: { cpu: "1500m", memory: "512Mi" }
+          volumeMounts:
+            - { name: config, mountPath: /app/config }
+      volumes:
+        - name: config
+          configMap: { name: xpr-sentinel-config }

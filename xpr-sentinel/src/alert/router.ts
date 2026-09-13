@@ -1,0 +1,62 @@
+import type { Config } from "../config";
+import type { DetectionState } from "../detect/state";
+import type { AlertSignal } from "../detect/engine";
+import type { AlertSink } from "./sinks/types";
+import { ConsoleSink } from "./sinks/console";
+import { JsonLogSink } from "./sinks/jsonlog";
+import { WebhookSink, SlackSink, TelegramSink, PagerDutySink } from "./sinks/webhook";
+import { buildAlertPayload, type AlertPayload } from "./payload";
+import { Logger } from "../util/logger";
+
+export interface AlertMetrics {
+  incAlert(severity: string): void;
+  incWebhookFailure(sink: string): void;
+}
+
+export class AlertRouter {
+  private sinks: AlertSink[] = [];
+  private log: Logger;
+  /** last-sent signature per incident to avoid duplicate identical alerts. */
+  private lastSig = new Map<string, string>();
+
+  constructor(private cfg: Config, private state: DetectionState, private metrics?: AlertMetrics, logger?: Logger) {
+    this.log = (logger ?? new Logger()).child("alert");
+    const retry = cfg.alerts.retry;
+    if (cfg.alerts.console) this.sinks.push(new ConsoleSink());
+    if (cfg.alerts.jsonLog) this.sinks.push(new JsonLogSink());
+    if (cfg.alerts.webhookUrl) this.sinks.push(new WebhookSink(cfg.alerts.webhookUrl, retry));
+    if (cfg.alerts.slackWebhookUrl) this.sinks.push(new SlackSink(cfg.alerts.slackWebhookUrl, retry));
+    if (cfg.alerts.telegram.botToken && cfg.alerts.telegram.chatId) {
+      this.sinks.push(new TelegramSink(cfg.alerts.telegram.botToken, cfg.alerts.telegram.chatId, retry));
+    }
+    if (cfg.alerts.pagerduty.routingKey) this.sinks.push(new PagerDutySink(cfg.alerts.pagerduty.routingKey, retry));
+  }
+
+  sinkNames(): string[] {
+    return this.sinks.map((s) => s.name);
+  }
+
+  /** Route one alert signal to all configured sinks; returns the payload sent. */
+  async route(signal: AlertSignal): Promise<AlertPayload> {
+    const payload = buildAlertPayload(signal.incident, signal.triggerEvent, signal.kind, signal.reason, this.state, this.cfg);
+    const sig = `${payload.severity}|${payload.status}|${payload.triggeredRules.join(",")}|${payload.signalKind}`;
+    const prev = this.lastSig.get(payload.incidentId);
+    this.lastSig.set(payload.incidentId, sig);
+
+    this.metrics?.incAlert(payload.severity);
+
+    await Promise.all(
+      this.sinks.map(async (s) => {
+        // console/jsonlog always; network sinks deduped on identical signature
+        if (s.name !== "console" && s.name !== "jsonlog" && prev === sig) return;
+        try {
+          await s.send(payload);
+        } catch (e) {
+          this.metrics?.incWebhookFailure(s.name);
+          this.log.warn("alert sink failed", { sink: s.name, error: String(e) });
+        }
+      }),
+    );
+    return payload;
+  }
+}

@@ -1,0 +1,159 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { z } from "zod";
+
+const EndpointSchema = z.object({
+  name: z.string(),
+  url: z.string().url(),
+  priority: z.number().int().nonnegative(),
+});
+
+const ConfigSchema = z.object({
+  chain: z.object({
+    chainId: z.string().length(64),
+    explorerAccountUrl: z.string(),
+    explorerTxUrl: z.string(),
+    endpoints: z.array(EndpointSchema).min(2, "at least two endpoint providers are required"),
+    pollIntervalMs: z.number().int().min(250).max(60000),
+    actionsPerPoll: z.number().int().min(10).max(1000),
+    healthCheckIntervalMs: z.number().int().min(1000),
+    backoff: z.object({
+      baseMs: z.number().int().positive(),
+      maxMs: z.number().int().positive(),
+      factor: z.number().positive(),
+    }),
+  }),
+  monitoredContracts: z.array(z.string()).min(1),
+  detection: z.object({
+    windows: z.object({
+      pairWindowSec: z.number().int().positive(),
+      multiAssetWindowSec: z.number().int().positive(),
+      probeEscalationWindowSec: z.number().int().positive(),
+      downstreamLendingWindowSec: z.number().int().positive(),
+    }),
+    freshAccountMaxAgeSec: z.number().int().positive(),
+    probeEscalationFactor: z.number().positive(),
+    multiAssetMinDistinct: z.number().int().min(2),
+    poolDrain: z.object({
+      pctOneMin: z.number().positive(),
+      pctFiveMin: z.number().positive(),
+      absoluteUnitThresholds: z.record(z.string()),
+    }),
+    accounting: z.object({
+      tolerancePct: z.number().nonnegative(),
+      toleranceAbsoluteBaseUnits: z.string(),
+    }),
+    nonPositiveActions: z.record(z.array(z.string())),
+    negativeAllowlist: z.array(
+      z.object({ contract: z.string(), action: z.string(), justification: z.string().min(10) }),
+    ),
+    securitySensitiveActions: z.record(z.array(z.string())),
+  }),
+  scoring: z.object({
+    weights: z.object({
+      nonPositiveInput: z.number(),
+      negPosPair: z.number(),
+      accountingDivergence: z.number(),
+      withdrawalWithoutDeposit: z.number(),
+      poolDrainOneMin: z.number(),
+      multiAsset: z.number(),
+      freshAccount: z.number(),
+      probeToDrain: z.number(),
+      immediateExchangeTransfer: z.number(),
+      blocklistedStillMoving: z.number(),
+    }),
+    thresholds: z.object({
+      critical: z.number(),
+      high: z.number(),
+      medium: z.number(),
+    }),
+  }),
+  alerts: z.object({
+    console: z.boolean(),
+    jsonLog: z.boolean(),
+    webhookUrl: z.string(),
+    slackWebhookUrl: z.string(),
+    telegram: z.object({ botToken: z.string(), chatId: z.string() }),
+    pagerduty: z.object({ routingKey: z.string() }),
+    retry: z.object({ maxAttempts: z.number().int().positive(), baseMs: z.number().int().positive(), maxMs: z.number().int().positive() }),
+  }),
+  storage: z.object({
+    driver: z.enum(["memory", "postgres"]),
+    postgresUrl: z.string(),
+  }),
+  evidence: z.object({ dir: z.string(), enabled: z.boolean() }),
+  api: z.object({ host: z.string(), port: z.number().int().min(1).max(65535) }),
+  scam: z.object({
+    enabled: z.boolean(),
+    evidenceDir: z.string(),
+    trustedTokens: z.array(z.object({ contract: z.string(), symbol: z.string(), precision: z.number().int().nonnegative(), project: z.string() })),
+    allowlistDomains: z.array(z.string()),
+    allowlistSenders: z.array(z.string()),
+    verifiedCampaignSenders: z.array(z.string()),
+    denylistDomains: z.array(z.string()),
+    reputation: z.object({
+      googleSafeBrowsingKey: z.string(),
+      virusTotalKey: z.string(),
+      urlhausEnabled: z.boolean(),
+      phishtankEnabled: z.boolean(),
+      openphishEnabled: z.boolean(),
+      cacheTtlSec: z.number().int().positive(),
+    }),
+    windows: z.object({ tenMinRecipients: z.number().int().positive(), hourRecipients: z.number().int().positive(), dayRecipients: z.number().int().positive() }),
+    weights: z.object({
+      externalClaimUrl: z.number(),
+      recipients10in10m: z.number(),
+      recipients50in1h: z.number(),
+      identicalMemo: z.number(),
+      rewardMismatch: z.number(),
+      untrustedDomain: z.number(),
+      knownMaliciousDomain: z.number(),
+      walletConnectOrCredential: z.number(),
+      trustedSymbolImpersonation: z.number(),
+      newUnverifiedToken: z.number(),
+      noLiquidity: z.number(),
+      unicodeConfusable: z.number(),
+      allowlistedSender: z.number(),
+      verifiedCampaign: z.number(),
+    }),
+    thresholds: z.object({ confirmed: z.number(), high: z.number(), suspicious: z.number(), unverified: z.number() }),
+    rewardMismatchUsd: z.number(),
+  }),
+});
+
+export type Config = z.infer<typeof ConfigSchema>;
+
+/** Apply environment overrides for secrets & storage (never bake secrets into config files). */
+function applyEnvOverrides(cfg: Config): Config {
+  const e = process.env;
+  if (e.XPR_POSTGRES_URL) {
+    cfg.storage.postgresUrl = e.XPR_POSTGRES_URL;
+    cfg.storage.driver = "postgres";
+  }
+  if (e.XPR_STORAGE_DRIVER === "postgres" || e.XPR_STORAGE_DRIVER === "memory") {
+    cfg.storage.driver = e.XPR_STORAGE_DRIVER;
+  }
+  if (e.XPR_WEBHOOK_URL) cfg.alerts.webhookUrl = e.XPR_WEBHOOK_URL;
+  if (e.XPR_SLACK_WEBHOOK_URL) cfg.alerts.slackWebhookUrl = e.XPR_SLACK_WEBHOOK_URL;
+  if (e.XPR_TELEGRAM_BOT_TOKEN) cfg.alerts.telegram.botToken = e.XPR_TELEGRAM_BOT_TOKEN;
+  if (e.XPR_TELEGRAM_CHAT_ID) cfg.alerts.telegram.chatId = e.XPR_TELEGRAM_CHAT_ID;
+  if (e.XPR_PAGERDUTY_ROUTING_KEY) cfg.alerts.pagerduty.routingKey = e.XPR_PAGERDUTY_ROUTING_KEY;
+  if (e.XPR_POLL_INTERVAL_MS) cfg.chain.pollIntervalMs = Number(e.XPR_POLL_INTERVAL_MS);
+  if (e.XPR_API_PORT) cfg.api.port = Number(e.XPR_API_PORT);
+  if (e.XPR_EVIDENCE_DIR) cfg.evidence.dir = e.XPR_EVIDENCE_DIR;
+  // scam reputation API keys — secrets only via env, never config files
+  if (e.XPR_GSB_KEY) cfg.scam.reputation.googleSafeBrowsingKey = e.XPR_GSB_KEY;
+  if (e.XPR_VT_KEY) cfg.scam.reputation.virusTotalKey = e.XPR_VT_KEY;
+  if (e.XPR_URLHAUS_ENABLED === "true") cfg.scam.reputation.urlhausEnabled = true;
+  if (e.XPR_PHISHTANK_ENABLED === "true") cfg.scam.reputation.phishtankEnabled = true;
+  return cfg;
+}
+
+export function loadConfig(path?: string): Config {
+  const file = path || process.env.XPR_CONFIG || resolve(process.cwd(), "config/default.json");
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  const parsed = ConfigSchema.parse(raw);
+  return applyEnvOverrides(parsed);
+}
+
+export { ConfigSchema };

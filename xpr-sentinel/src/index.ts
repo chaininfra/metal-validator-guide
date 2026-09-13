@@ -1,0 +1,146 @@
+import { loadConfig, type Config } from "./config";
+import { MemoryStore } from "./store/memory";
+import { PostgresStore } from "./store/postgres";
+import type { Store } from "./store/types";
+import { Metrics } from "./api/metrics";
+import { ApiServer } from "./api/server";
+import { DetectionEngine } from "./detect/engine";
+import { DetectionState } from "./detect/state";
+import { AlertRouter } from "./alert/router";
+import { Pipeline } from "./pipeline";
+import { EndpointManager } from "./chain/endpoints";
+import { Collector } from "./chain/collector";
+import { getAccount, getCurrencyBalance, getCodeHash, getTableRows } from "./chain/client";
+import { RULE_DOCS } from "./detect/ruleDocs";
+import { ScamEngine } from "./scam/engine";
+import { buildScamApi } from "./scam/api";
+import { Logger, rootLogger } from "./util/logger";
+import type { NormalizedEvent } from "./types/events";
+
+async function makeStore(cfg: Config): Promise<Store> {
+  if (cfg.storage.driver === "postgres") {
+    const s = new PostgresStore(cfg.storage.postgresUrl);
+    await s.init();
+    return s;
+  }
+  const s = new MemoryStore();
+  await s.init();
+  return s;
+}
+
+async function main() {
+  const cfg = loadConfig();
+  const log = rootLogger.child("main");
+  log.info("starting XPR Sentinel (observe & alert only)", {
+    chainId: cfg.chain.chainId,
+    contracts: cfg.monitoredContracts,
+    storage: cfg.storage.driver,
+  });
+
+  const store = await makeStore(cfg);
+  const metrics = registerMetricHelp(new Metrics());
+  const state = new DetectionState(undefined, undefined, cfg.detection.windows);
+  const engine = new DetectionEngine(cfg, state);
+  const router = new AlertRouter(cfg, state, metrics);
+  const scam = new ScamEngine(cfg, metrics, new Logger((process.env.LOG_LEVEL as any) || "info"));
+
+  const endpoints = new EndpointManager(cfg);
+  await endpoints.checkAll();
+  await store.setEndpointHealth(endpoints.snapshot());
+
+  const scamProcessor = async (event: NormalizedEvent) => {
+    const sigs = await scam.ingest(event);
+    for (const s of sigs) await scam.route(s);
+  };
+
+  const pipeline = new Pipeline({
+    cfg, engine, store, router, metrics,
+    evidenceEnricher: async (incident, triggering) => liveEnrich(cfg, incident, triggering, endpoints),
+    extraProcessors: [scamProcessor],
+  });
+
+  // API
+  const api = new ApiServer({
+    store,
+    metrics,
+    readiness: async () => endpoints.ordered().length > 0,
+    scam: buildScamApi(scam),
+    ruleDocs: RULE_DOCS,
+  });
+  await api.listen(cfg.api.host, cfg.api.port);
+
+  // Collector -> pipeline
+  const cursor = await store.getCursor();
+  const startAfter = cursor ? new Date(Date.now() - 30_000).toISOString() : undefined;
+  const collector = new Collector(cfg, endpoints, async (batch) => {
+    metrics.setLatestBlock(batch.headBlock);
+    metrics.setLibLag(Math.max(0, batch.headBlock - batch.libBlock));
+    for (const r of endpoints.snapshot()) metrics.setEndpointHealth(r.name, r.score);
+    await store.setEndpointHealth(endpoints.snapshot());
+    for (const a of batch.actions) {
+      await pipeline.processAction(a, { endpointName: batch.endpointName, retrievedAt: batch.retrievedAt, libBlock: batch.libBlock });
+    }
+    // advance incident LIB promotion + persist cursor
+    for (const sig of engine.promote(batch.libBlock)) await router.route(sig);
+    await pipeline.persistCursor();
+  }, startAfter);
+
+  const shutdown = async (sig: string) => {
+    log.info("graceful shutdown", { signal: sig });
+    collector.stop();
+    await pipeline.persistCursor().catch(() => {});
+    await api.close().catch(() => {});
+    await store.close().catch(() => {});
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+  await collector.runForever();
+}
+
+function registerMetricHelp(m: Metrics): Metrics {
+  m.registerHelp("xpr_sentinel_latest_block", "Latest observed head block");
+  m.registerHelp("xpr_sentinel_lib_lag_blocks", "Head minus last-irreversible block");
+  m.registerHelp("xpr_sentinel_endpoint_health", "Per-endpoint health score");
+  m.registerHelp("xpr_sentinel_poll_duration_ms", "Last poll cycle duration (ms)");
+  m.registerHelp("xpr_sentinel_actions_processed_total", "Actions processed");
+  m.registerHelp("xpr_sentinel_duplicate_actions_total", "Duplicate actions discarded");
+  m.registerHelp("xpr_sentinel_rule_evaluations_total", "Rule evaluations");
+  m.registerHelp("xpr_sentinel_alerts_total", "Alerts emitted by severity");
+  m.registerHelp("xpr_sentinel_webhook_failures_total", "Webhook delivery failures by sink");
+  m.registerHelp("xpr_sentinel_accounting_divergence", "Accounting divergence (base units) by protocol/token");
+  m.registerHelp("xpr_sentinel_evidence_bundle_failures_total", "Evidence bundle write failures");
+  m.registerHelp("xpr_sentinel_scam_campaigns_total", "Scam campaigns detected");
+  m.registerHelp("xpr_sentinel_phishing_memos_total", "Phishing memos detected");
+  return m;
+}
+
+/** Live evidence enrichment: pull account/abi/table/balance via best endpoint. Best-effort. */
+async function liveEnrich(cfg: Config, incident: any, triggering: NormalizedEvent, endpoints: EndpointManager) {
+  const ep = endpoints.pick();
+  const base = ep?.url;
+  const out: Record<string, unknown> = {
+    normalizedActions: incident.keyEvents,
+    provenance: { endpoint: ep?.name, capturedAt: new Date().toISOString(), note: "live enrichment; best-effort" },
+  };
+  if (!base) return out;
+  try {
+    out.accountInfo = await getAccount(base, incident.account);
+  } catch { /* ignore */ }
+  try {
+    if (incident.protocol) out.codeHash = await getCodeHash(base, incident.protocol);
+  } catch { /* ignore */ }
+  try {
+    if (incident.protocol === "proton.swaps") out.tableRows = await getTableRows(base, { code: "proton.swaps", scope: "proton.swaps", table: "pools", limit: 200 });
+  } catch { /* ignore */ }
+  try {
+    if (triggering.asset) out.balances = await getCurrencyBalance(base, triggering.asset.tokenContract, incident.protocol, triggering.asset.symbol);
+  } catch { /* ignore */ }
+  return out;
+}
+
+main().catch((e) => {
+  rootLogger.error("fatal", { error: String(e?.stack || e) });
+  process.exit(1);
+});
