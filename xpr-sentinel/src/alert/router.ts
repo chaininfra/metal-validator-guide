@@ -19,17 +19,25 @@ export class AlertRouter {
   /** last-sent signature per incident to avoid duplicate identical alerts. */
   private lastSig = new Map<string, string>();
 
+  private shadow: boolean;
   constructor(private cfg: Config, private state: DetectionState, private metrics?: AlertMetrics, logger?: Logger) {
     this.log = (logger ?? new Logger()).child("alert");
     const retry = cfg.alerts.retry;
+    this.shadow = cfg.pilot.env === "shadow" || cfg.pilot.alertMode === "test";
     if (cfg.alerts.console) this.sinks.push(new ConsoleSink());
     if (cfg.alerts.jsonLog) this.sinks.push(new JsonLogSink());
-    if (cfg.alerts.webhookUrl) this.sinks.push(new WebhookSink(cfg.alerts.webhookUrl, retry));
-    if (cfg.alerts.slackWebhookUrl) this.sinks.push(new SlackSink(cfg.alerts.slackWebhookUrl, retry));
-    if (cfg.alerts.telegram.botToken && cfg.alerts.telegram.chatId) {
-      this.sinks.push(new TelegramSink(cfg.alerts.telegram.botToken, cfg.alerts.telegram.chatId, retry));
+    if (this.shadow) {
+      // SHADOW/TEST: never page production responders. Route only to the test webhook (if any).
+      if (cfg.pilot.testAlertWebhookUrl) this.sinks.push(new WebhookSink(cfg.pilot.testAlertWebhookUrl, retry));
+      this.log.info("alert router in SHADOW/TEST mode — production responder sinks disabled", { sinks: this.sinks.map((s) => s.name) });
+    } else {
+      if (cfg.alerts.webhookUrl) this.sinks.push(new WebhookSink(cfg.alerts.webhookUrl, retry));
+      if (cfg.alerts.slackWebhookUrl) this.sinks.push(new SlackSink(cfg.alerts.slackWebhookUrl, retry));
+      if (cfg.alerts.telegram.botToken && cfg.alerts.telegram.chatId) {
+        this.sinks.push(new TelegramSink(cfg.alerts.telegram.botToken, cfg.alerts.telegram.chatId, retry));
+      }
+      if (cfg.alerts.pagerduty.routingKey) this.sinks.push(new PagerDutySink(cfg.alerts.pagerduty.routingKey, retry));
     }
-    if (cfg.alerts.pagerduty.routingKey) this.sinks.push(new PagerDutySink(cfg.alerts.pagerduty.routingKey, retry));
   }
 
   sinkNames(): string[] {
@@ -39,6 +47,7 @@ export class AlertRouter {
   /** Route one alert signal to all configured sinks; returns the payload sent. */
   async route(signal: AlertSignal): Promise<AlertPayload> {
     const payload = buildAlertPayload(signal.incident, signal.triggerEvent, signal.kind, signal.reason, this.state, this.cfg);
+    if (this.shadow) payload.reason = `[SHADOW] ${payload.reason}`;
     const sig = `${payload.severity}|${payload.status}|${payload.triggeredRules.join(",")}|${payload.signalKind}`;
     const prev = this.lastSig.get(payload.incidentId);
     this.lastSig.set(payload.incidentId, sig);

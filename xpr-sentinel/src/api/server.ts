@@ -20,6 +20,8 @@ export interface ApiProviders {
   readiness: () => Promise<boolean>;
   scam?: ScamApiProvider;
   ruleDocs: Array<{ id: string; title: string; severity: string; description: string }>;
+  /** shadow/production banner shown on health responses. */
+  modeBanner: string;
 }
 
 function json(res: ServerResponse, code: number, body: unknown) {
@@ -53,10 +55,10 @@ export class ApiServer {
     const limit = Math.min(Number(q.get("limit") ?? "50"), 500);
     const offset = Math.max(Number(q.get("offset") ?? "0"), 0);
 
-    if (path === "/health/live") return json(res, 200, { status: "live" });
+    if (path === "/health/live") return json(res, 200, { status: "live", mode: this.providers.modeBanner });
     if (path === "/health/ready") {
       const ready = await this.providers.readiness();
-      return json(res, ready ? 200 : 503, { status: ready ? "ready" : "not-ready" });
+      return json(res, ready ? 200 : 503, { status: ready ? "ready" : "not-ready", mode: this.providers.modeBanner });
     }
     if (path === "/metrics") {
       res.writeHead(200, { "content-type": "text/plain; version=0.0.4" });

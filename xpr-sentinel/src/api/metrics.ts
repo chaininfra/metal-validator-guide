@@ -40,6 +40,19 @@ export class Metrics {
   incDuplicates(n = 1) {
     this.inc("xpr_sentinel_duplicate_actions_total", undefined, n);
   }
+  // --- Phase 1 duplicate-accounting counters ---
+  incObserved(n = 1) {
+    this.inc("xpr_sentinel_actions_observed_total", undefined, n);
+  }
+  incUnique(n = 1) {
+    this.inc("xpr_sentinel_actions_unique_total", undefined, n);
+  }
+  incDuplicateReason(reason: string, endpoint: string, n = 1) {
+    this.inc("xpr_sentinel_actions_duplicate_total", { reason, endpoint }, n);
+  }
+  incCursorRewind(endpoint: string, n = 1) {
+    this.inc("xpr_sentinel_cursor_rewinds_total", { endpoint }, n);
+  }
   incRuleEvals(n = 1) {
     this.inc("xpr_sentinel_rule_evaluations_total", undefined, n);
   }

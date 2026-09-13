@@ -6,9 +6,10 @@ export class ConsoleSink implements AlertSink {
   name = "console";
   async send(p: AlertPayload): Promise<void> {
     const bar = "=".repeat(72);
+    const tag = p.shadow ? "[SHADOW] " : "";
     const lines = [
       bar,
-      `[${p.severity}] incident ${p.incidentId}  (${p.status})  score=${p.score}  kind=${p.signalKind}`,
+      `${tag}[${p.severity}] incident ${p.incidentId}  (${p.status})  score=${p.score}  kind=${p.signalKind}`,
       `  time      : ${p.utcTime}`,
       `  account   : ${p.account}${p.accountAgeSeconds !== null ? `  (age ${p.accountAgeSeconds}s)` : ""}`,
       `  action    : ${p.contract}::${p.action}`,

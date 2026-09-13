@@ -83,6 +83,14 @@ const ConfigSchema = z.object({
   }),
   evidence: z.object({ dir: z.string(), enabled: z.boolean() }),
   api: z.object({ host: z.string(), port: z.number().int().min(1).max(65535) }),
+  pilot: z.object({
+    env: z.enum(["shadow", "production"]),
+    alertMode: z.enum(["test", "live"]),
+    allowTransactionBroadcast: z.boolean(),
+    allowAutomatedContainment: z.boolean(),
+    domainDirectFetch: z.boolean(),
+    testAlertWebhookUrl: z.string(),
+  }),
   scam: z.object({
     enabled: z.boolean(),
     evidenceDir: z.string(),
@@ -140,13 +148,45 @@ function applyEnvOverrides(cfg: Config): Config {
   if (e.XPR_PAGERDUTY_ROUTING_KEY) cfg.alerts.pagerduty.routingKey = e.XPR_PAGERDUTY_ROUTING_KEY;
   if (e.XPR_POLL_INTERVAL_MS) cfg.chain.pollIntervalMs = Number(e.XPR_POLL_INTERVAL_MS);
   if (e.XPR_API_PORT) cfg.api.port = Number(e.XPR_API_PORT);
+  if (e.XPR_API_HOST) cfg.api.host = e.XPR_API_HOST;
   if (e.XPR_EVIDENCE_DIR) cfg.evidence.dir = e.XPR_EVIDENCE_DIR;
   // scam reputation API keys — secrets only via env, never config files
   if (e.XPR_GSB_KEY) cfg.scam.reputation.googleSafeBrowsingKey = e.XPR_GSB_KEY;
   if (e.XPR_VT_KEY) cfg.scam.reputation.virusTotalKey = e.XPR_VT_KEY;
   if (e.XPR_URLHAUS_ENABLED === "true") cfg.scam.reputation.urlhausEnabled = true;
   if (e.XPR_PHISHTANK_ENABLED === "true") cfg.scam.reputation.phishtankEnabled = true;
+  // ---- pilot / shadow-mode controls (env-driven) ----
+  if (e.SENTINEL_ENV === "shadow" || e.SENTINEL_ENV === "production") cfg.pilot.env = e.SENTINEL_ENV;
+  if (e.ALERT_MODE === "test" || e.ALERT_MODE === "live") cfg.pilot.alertMode = e.ALERT_MODE;
+  if (e.ALLOW_TRANSACTION_BROADCAST !== undefined) cfg.pilot.allowTransactionBroadcast = e.ALLOW_TRANSACTION_BROADCAST === "true";
+  if (e.ALLOW_AUTOMATED_CONTAINMENT !== undefined) cfg.pilot.allowAutomatedContainment = e.ALLOW_AUTOMATED_CONTAINMENT === "true";
+  if (e.DOMAIN_DIRECT_FETCH !== undefined) cfg.pilot.domainDirectFetch = e.DOMAIN_DIRECT_FETCH === "true";
+  if (e.XPR_TEST_ALERT_WEBHOOK_URL) cfg.pilot.testAlertWebhookUrl = e.XPR_TEST_ALERT_WEBHOOK_URL;
   return cfg;
+}
+
+/**
+ * Fail closed: this release is observe-and-alert only. Enabling any prohibited
+ * capability is a misconfiguration and must abort startup — even though no code
+ * path implements broadcasting/containment/page-fetching (defense in depth).
+ */
+export function assertSafePilot(cfg: Config): void {
+  const violations: string[] = [];
+  if (cfg.pilot.allowTransactionBroadcast) violations.push("ALLOW_TRANSACTION_BROADCAST=true");
+  if (cfg.pilot.allowAutomatedContainment) violations.push("ALLOW_AUTOMATED_CONTAINMENT=true");
+  if (cfg.pilot.domainDirectFetch) violations.push("DOMAIN_DIRECT_FETCH=true");
+  if (violations.length > 0) {
+    throw new Error(
+      `FAIL CLOSED: prohibited capability enabled (${violations.join(", ")}). ` +
+        `XPR Sentinel is observe-and-alert only and refuses to start with these set.`,
+    );
+  }
+}
+
+export function shadowBanner(cfg: Config): string {
+  return cfg.pilot.env === "shadow"
+    ? "Mode: SHADOW — no production response actions enabled"
+    : "Mode: PRODUCTION — observe-and-alert only";
 }
 
 export function loadConfig(path?: string): Config {

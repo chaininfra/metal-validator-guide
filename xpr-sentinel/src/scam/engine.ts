@@ -227,9 +227,12 @@ export class ScamEngine {
         this.log.error("campaign evidence failed", { id: c.id, error: String(e) });
       }
     }
-    if (this.cfg.alerts.webhookUrl) {
+    // In shadow/test mode route only to the test webhook (never a production one).
+    const shadow = this.cfg.pilot.env === "shadow" || this.cfg.pilot.alertMode === "test";
+    const url = shadow ? this.cfg.pilot.testAlertWebhookUrl : this.cfg.alerts.webhookUrl;
+    if (url) {
       try {
-        await postJson(this.cfg.alerts.webhookUrl, { type: "scam-campaign", campaign: c }, this.cfg.alerts.retry);
+        await postJson(url, { type: "scam-campaign", shadow, campaign: c }, this.cfg.alerts.retry);
       } catch (e) {
         this.metrics.incWebhookFailure("webhook");
         this.log.warn("scam webhook failed", { error: String(e) });
@@ -238,9 +241,10 @@ export class ScamEngine {
   }
 
   private printAlert(c: Campaign, sig: ScamSignal) {
+    const tag = this.cfg.pilot.env === "shadow" || this.cfg.pilot.alertMode === "test" ? "[SHADOW] " : "";
     const lines = [
       "-".repeat(72),
-      `${c.severity} — Scam/phishing campaign (${c.classification}, confidence ${c.confidence})`,
+      `${tag}${c.severity} — Scam/phishing campaign (${c.classification}, confidence ${c.confidence})`,
       `Sender: ${c.sender}`,
       `Token: ${c.representativeQuantity}  contract: ${c.tokenContract}  symbol: ${c.symbol}/${c.precision}  [${c.symbolStatus}]`,
       `Campaign recipients: ${c.recipientCount}+ (transfers ${c.transferCount})`,

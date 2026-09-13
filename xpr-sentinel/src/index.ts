@@ -1,4 +1,4 @@
-import { loadConfig, type Config } from "./config";
+import { loadConfig, assertSafePilot, shadowBanner, type Config } from "./config";
 import { MemoryStore } from "./store/memory";
 import { PostgresStore } from "./store/postgres";
 import type { Store } from "./store/types";
@@ -30,11 +30,14 @@ async function makeStore(cfg: Config): Promise<Store> {
 
 async function main() {
   const cfg = loadConfig();
+  assertSafePilot(cfg); // fail closed if any prohibited capability is enabled
   const log = rootLogger.child("main");
   log.info("starting XPR Sentinel (observe & alert only)", {
     chainId: cfg.chain.chainId,
     contracts: cfg.monitoredContracts,
     storage: cfg.storage.driver,
+    mode: shadowBanner(cfg),
+    alertMode: cfg.pilot.alertMode,
   });
 
   const store = await makeStore(cfg);
@@ -66,24 +69,31 @@ async function main() {
     readiness: async () => endpoints.ordered().length > 0,
     scam: buildScamApi(scam),
     ruleDocs: RULE_DOCS,
+    modeBanner: shadowBanner(cfg),
   });
   await api.listen(cfg.api.host, cfg.api.port);
 
   // Collector -> pipeline
   const cursor = await store.getCursor();
   const startAfter = cursor ? new Date(Date.now() - 30_000).toISOString() : undefined;
+  const startedAtSec = Math.floor(Date.now() / 1000);
+  metrics.setGauge("xpr_sentinel_process_start_time_seconds", startedAtSec);
+  metrics.setGauge("xpr_sentinel_build_info", 1, { version: "0.1.0" });
   const collector = new Collector(cfg, endpoints, async (batch) => {
     metrics.setLatestBlock(batch.headBlock);
     metrics.setLibLag(Math.max(0, batch.headBlock - batch.libBlock));
+    // head_ingestion_lag is set by the collector (head - max processed block).
+    metrics.setGauge("xpr_sentinel_process_uptime_seconds", Math.floor(Date.now() / 1000) - startedAtSec);
+    metrics.setGauge("xpr_sentinel_process_resident_memory_bytes", process.memoryUsage().rss);
     for (const r of endpoints.snapshot()) metrics.setEndpointHealth(r.name, r.score);
     await store.setEndpointHealth(endpoints.snapshot());
     for (const a of batch.actions) {
-      await pipeline.processAction(a, { endpointName: batch.endpointName, retrievedAt: batch.retrievedAt, libBlock: batch.libBlock });
+      await pipeline.processAction(a, { endpointName: batch.endpointName, retrievedAt: batch.retrievedAt, libBlock: batch.libBlock, polledContract: batch.polledContract });
     }
     // advance incident LIB promotion + persist cursor
     for (const sig of engine.promote(batch.libBlock)) await router.route(sig);
     await pipeline.persistCursor();
-  }, startAfter);
+  }, startAfter, undefined, metrics);
 
   const shutdown = async (sig: string) => {
     log.info("graceful shutdown", { signal: sig });
@@ -104,8 +114,12 @@ function registerMetricHelp(m: Metrics): Metrics {
   m.registerHelp("xpr_sentinel_lib_lag_blocks", "Head minus last-irreversible block");
   m.registerHelp("xpr_sentinel_endpoint_health", "Per-endpoint health score");
   m.registerHelp("xpr_sentinel_poll_duration_ms", "Last poll cycle duration (ms)");
-  m.registerHelp("xpr_sentinel_actions_processed_total", "Actions processed");
-  m.registerHelp("xpr_sentinel_duplicate_actions_total", "Duplicate actions discarded");
+  m.registerHelp("xpr_sentinel_actions_processed_total", "Actions processed (unique)");
+  m.registerHelp("xpr_sentinel_duplicate_actions_total", "Duplicate actions discarded (total)");
+  m.registerHelp("xpr_sentinel_actions_observed_total", "Raw action observations from all endpoint/contract polls");
+  m.registerHelp("xpr_sentinel_actions_unique_total", "Unique actions after de-duplication");
+  m.registerHelp("xpr_sentinel_cursor_rewinds_total", "Prevented cursor rewinds (should stay 0)");
+  m.registerHelp("xpr_sentinel_actions_duplicate_total", "Duplicate observations by reason and endpoint");
   m.registerHelp("xpr_sentinel_rule_evaluations_total", "Rule evaluations");
   m.registerHelp("xpr_sentinel_alerts_total", "Alerts emitted by severity");
   m.registerHelp("xpr_sentinel_webhook_failures_total", "Webhook delivery failures by sink");

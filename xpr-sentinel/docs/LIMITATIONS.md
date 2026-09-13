@@ -3,10 +3,19 @@
 Stated plainly so operators are not misled.
 
 ## Ingestion
-- **Polling, not streaming (MVP).** Uses Hyperion `get_actions` polling (1–2s). A busy
-  contract could produce more actions than one bounded page per cycle; the collector interface
-  is designed for a **State History Plugin (SHIP)** streaming source to replace polling in
-  Phase 2. Very high-volume contracts (`eosio`, `eosio.token`) can be noisy under pure polling.
+- **Polling, not streaming (MVP).** Uses Hyperion `get_actions` polling (1–2s). The collector
+  interface is designed for a **State History Plugin (SHIP)** streaming source to replace polling
+  in Phase 2.
+- **Duplicate ratio (reconciled in Phase 1).** The original ~8.5× observed/unique ratio was a
+  bug: a single global timestamp watermark shared across all contract filters, plus a stuck
+  re-fetch of dense (>`limit`) timestamps. Fixed with **per-contract cursors + a monotonic
+  global-sequence emission filter + skip-based draining**. Re-measured live: **~1.0×** (near-zero
+  duplicate emission), head-ingestion lag ~0 blocks, 0 cursor rewinds. Cross-endpoint/fork
+  duplicates (when they occur) are still caught by persistent de-dup and attributed via
+  `xpr_sentinel_actions_duplicate_total{reason,endpoint}`.
+- **LIB vs head.** Head-ingestion lag (how far behind chain head we've processed) is the freshness
+  measure and is ~0. LIB lag (~330 blocks, ~2.75 min) is Antelope's finality distance, not an
+  ingestion delay; incidents remain `TENTATIVE` until LIB confirms.
 - **Indexer dependence.** Detection quality tracks the health/completeness of the Hyperion
   indexers. Endpoints reporting a different chain ID are excluded outright; if none are healthy,
   `/health/ready` returns 503 and no detection occurs.

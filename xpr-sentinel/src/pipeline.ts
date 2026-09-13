@@ -16,6 +16,8 @@ export interface ProcessMeta {
   endpointName: string;
   retrievedAt: string;
   libBlock: number;
+  /** the contract-filter this action was fetched under (for duplicate attribution). */
+  polledContract?: string;
 }
 
 export interface PipelineDeps {
@@ -46,13 +48,26 @@ export class Pipeline {
     const primary = `p:${a.trx_id}:${String(a.global_sequence)}:${a.action_ordinal ?? 0}:${a.act.account}`;
     const secondary = secondaryKey(a);
 
+    this.d.metrics.incObserved();
+
     // dedup (primary OR secondary already seen -> duplicate)
-    if ((await this.d.store.hasSeen(primary)) || (await this.d.store.hasSeen(secondary))) {
+    const primarySeen = await this.d.store.hasSeen(primary);
+    const secondarySeen = primarySeen ? false : await this.d.store.hasSeen(secondary);
+    if (primarySeen || secondarySeen) {
       this.d.metrics.incDuplicates();
+      // Attribute the reason:
+      //  - fork_reinclusion: same trx+ordinal re-included with a NEW global_sequence
+      //  - cross_contract:  same action returned under a different contract's filter
+      //  - poll_overlap:    same action re-fetched under its own contract's filter (window overlap)
+      let reason = "poll_overlap";
+      if (!primarySeen && secondarySeen) reason = "fork_reinclusion";
+      else if (meta.polledContract && meta.polledContract !== a.act.account) reason = "cross_contract";
+      this.d.metrics.incDuplicateReason(reason, meta.endpointName);
       return [];
     }
     await this.d.store.markSeen(primary);
     await this.d.store.markSeen(secondary);
+    this.d.metrics.incUnique();
 
     const irreversible = a.block_num <= meta.libBlock;
     let event: NormalizedEvent;

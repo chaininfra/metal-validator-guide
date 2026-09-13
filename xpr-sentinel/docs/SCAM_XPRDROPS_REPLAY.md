@@ -7,12 +7,23 @@ npx tsx src/replay/xprdrops.ts
 node dist/replay/xprdrops.js
 ```
 
-## Fixture provenance
-`fixtures/xprdrops/xprdrops_actions.json` is the **live** Hyperion `get_actions` response for
-`xprdrops` (1,000 `eosio.token::transfer` actions from `xprdrops`), captured 2026-09-13, all
-`1.0000 XPR` with the identical memo
-`🔔 Claim your $10,000 worth of $XPR airdrop on qrcodedynamic.com/qckoomb/ ✅`. Every field is
-from the live API. **The URL is treated as untrusted data and is never fetched.**
+## Fixture provenance (exact reconciliation)
+`fixtures/xprdrops/xprdrops_actions.json` is a **single, unmodified** live Hyperion `get_actions`
+page, captured 2026-09-13 with:
+`?account=xprdrops&filter=eosio.token:transfer&limit=1000&sort=desc`.
+
+Exact composition (verified): **1,000** actions, **all** `eosio.token::transfer`, **all** `from=xprdrops`,
+**all** `1.0000 XPR`, **one** memo fingerprint
+(`🔔 Claim your $10,000 worth of $XPR airdrop on qrcodedynamic.com/qckoomb/ ✅`).
+**Not synthetic, not modified, single API page** (no page-combining).
+
+Reconciliation with the earlier "946 transfer + 54 xprdrops-token" figure: that figure was the
+latest **1,000 actions of ALL types** (unfiltered). This fixture is deliberately **filtered to
+`eosio.token:transfer`**, so it is 1,000 native-XPR transfers rather than 946 — both are exact
+chain data; they differ only by the filter. The separate `XPRDROP`-token actions are out of scope
+of this fixture; the engine still distinguishes native XPR (trusted) from a lookalike token via the
+trusted-token registry (`symbolStatus=TRUSTED` in the result). **The URL is untrusted data and is
+never fetched.**
 
 ## What the replay proves (all 15 asserted, all pass)
 1. Detects the repeated 1-XPR transfers.

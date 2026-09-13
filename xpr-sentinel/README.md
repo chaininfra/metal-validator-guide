@@ -64,11 +64,28 @@ curl -s localhost:8080/metrics | head
 
 PostgreSQL is **not** published to the host. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
+## Shadow pilot (Phase 1)
+
+Runs in **shadow mode** by default: alerts are prefixed `[SHADOW]`, routed only to a test
+destination, never page production responders, and the service **fails closed** if any prohibited
+capability (`ALLOW_TRANSACTION_BROADCAST`, `ALLOW_AUTOMATED_CONTAINMENT`, `DOMAIN_DIRECT_FETCH`) is
+enabled. Health responses carry `Mode: SHADOW — no production response actions enabled`.
+
+```bash
+npm run scam-report                                   # scam-campaign classification over a live sample
+BASE=http://127.0.0.1:8080 npm run pilot-report       # shadow-pilot measurement + gate evaluation
+# hardened VPS stack (localhost API, internal PostgreSQL, nightly backups):
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+```
+
+See [docs/PILOT.md](docs/PILOT.md) for the full VPS deployment, firewall, backup/restore,
+upgrade/rollback, and 48-hour pilot procedure.
+
 ## Documentation
 
 - [ARCHITECTURE](docs/ARCHITECTURE.md) · [THREAT_MODEL](docs/THREAT_MODEL.md) ·
   [RULES](docs/RULES.md) · [INCIDENT_RUNBOOK](docs/INCIDENT_RUNBOOK.md) ·
-  [DEPLOYMENT](docs/DEPLOYMENT.md) · [NOBREED_REPLAY](docs/NOBREED_REPLAY.md) ·
+  [DEPLOYMENT](docs/DEPLOYMENT.md) · [PILOT](docs/PILOT.md) · [NOBREED_REPLAY](docs/NOBREED_REPLAY.md) ·
   [SCAM_XPRDROPS_REPLAY](docs/SCAM_XPRDROPS_REPLAY.md) · [LIMITATIONS](docs/LIMITATIONS.md)
 
 ## Configuration

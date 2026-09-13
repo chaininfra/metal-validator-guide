@@ -29,6 +29,8 @@ export interface AlertPayload {
   endpointProvenance: string;
   recommendedHumanActions: string[];
   reason: string;
+  shadow: boolean;
+  mode: string;
 }
 
 const RECOMMENDED_ACTIONS = [
@@ -91,5 +93,7 @@ export function buildAlertPayload(
     endpointProvenance: trigger?.ingestionEndpoint ?? incident.ingestionEndpoint,
     recommendedHumanActions: RECOMMENDED_ACTIONS,
     reason,
+    shadow: cfg.pilot.env === "shadow" || cfg.pilot.alertMode === "test",
+    mode: cfg.pilot.env === "shadow" ? "SHADOW" : "PRODUCTION",
   };
 }

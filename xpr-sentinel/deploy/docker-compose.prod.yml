@@ -1,0 +1,69 @@
+# Production/shadow-pilot hardening OVERRIDE. Use together with the base file:
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d
+# Dedicated VPS only — NOT co-located with a validator / BP / RPC node.
+services:
+  postgres:
+    # never publish; internal network only (base file already uses `expose`)
+    # NOTE: the official postgres image needs CHOWN/SETUID/SETGID to drop to the
+    # postgres user, so we do NOT cap_drop ALL here (that crash-loops init). We keep
+    # no-new-privileges + resource limits + log rotation.
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: "1G" }
+
+  sentinel:
+    environment:
+      SENTINEL_ENV: shadow
+      ALERT_MODE: test
+      ALLOW_TRANSACTION_BROADCAST: "false"
+      ALLOW_AUTOMATED_CONTAINMENT: "false"
+      DOMAIN_DIRECT_FETCH: "false"
+      XPR_API_HOST: "0.0.0.0"        # inside the container; host binding restricted below
+      XPR_EVIDENCE_DIR: /app/evidence
+      LOG_LEVEL: info
+    # Bind the read-only API to LOCALHOST on the host by default.
+    # Reach it via SSH tunnel or a private/VPN interface (change 127.0.0.1 to the VPN IP).
+    # `!override` REPLACES the base file's port list (Compose merges lists by append otherwise).
+    ports: !override
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "7" }
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: "512M" }
+
+  # Nightly PostgreSQL backup with retention (runs pg_dump into the backups volume).
+  pgbackup:
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - backups:/backups
+      - ./deploy/backup.sh:/usr/local/bin/backup.sh:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "while true; do
+         /usr/local/bin/backup.sh || echo 'backup failed';
+         sleep 86400;
+       done"
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
+
+volumes:
+  backups:

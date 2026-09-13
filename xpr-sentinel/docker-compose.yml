@@ -43,6 +43,7 @@ services:
       XPR_POSTGRES_URL: postgres://sentinel:${POSTGRES_PASSWORD:-sentinel_local_dev}@postgres:5432/sentinel
       XPR_STORAGE_DRIVER: postgres
       XPR_API_PORT: "8080"
+      XPR_API_HOST: "0.0.0.0"
       LOG_LEVEL: info
       # optional alert/reputation secrets are injected via env only (see .env.example)
     ports:
