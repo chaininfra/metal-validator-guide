@@ -13,7 +13,7 @@ services:
       options: { max-size: "10m", max-file: "5" }
     deploy:
       resources:
-        limits: { cpus: "1.0", memory: "1G" }
+        limits: { cpus: "2.0", memory: "3G" }
 
   sentinel:
     environment:
@@ -45,7 +45,7 @@ services:
       options: { max-size: "20m", max-file: "7" }
     deploy:
       resources:
-        limits: { cpus: "1.5", memory: "512M" }
+        limits: { cpus: "2.0", memory: "2G" }
 
   # Nightly PostgreSQL backup with retention (runs pg_dump into the backups volume).
   pgbackup:

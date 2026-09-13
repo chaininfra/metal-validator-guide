@@ -120,6 +120,8 @@ function registerMetricHelp(m: Metrics): Metrics {
   m.registerHelp("xpr_sentinel_actions_unique_total", "Unique actions after de-duplication");
   m.registerHelp("xpr_sentinel_cursor_rewinds_total", "Prevented cursor rewinds (should stay 0)");
   m.registerHelp("xpr_sentinel_actions_duplicate_total", "Duplicate observations by reason and endpoint");
+  m.registerHelp("xpr_sentinel_ingest_delay_seconds", "Ingestion freshness: fetch time minus block time (seconds), last processed action");
+  m.registerHelp("xpr_sentinel_head_ingestion_lag_blocks", "Head block minus max processed monitored block (sawtooths with monitored-contract sparsity)");
   m.registerHelp("xpr_sentinel_rule_evaluations_total", "Rule evaluations");
   m.registerHelp("xpr_sentinel_alerts_total", "Alerts emitted by severity");
   m.registerHelp("xpr_sentinel_webhook_failures_total", "Webhook delivery failures by sink");

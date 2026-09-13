@@ -88,6 +88,11 @@ export class Pipeline {
 
     this.d.metrics.incActions();
     this.d.metrics.incRuleEvals();
+    // True ingestion freshness: how stale the action was when we fetched it
+    // (fetch time - block time), in seconds. Unlike head-minus-maxProcessedBlock,
+    // this does NOT sawtooth with monitored-contract sparsity.
+    const delaySec = Math.max(0, (Date.parse(meta.retrievedAt) - Date.parse(event.blockTime)) / 1000);
+    if (Number.isFinite(delaySec)) this.d.metrics.setGauge("xpr_sentinel_ingest_delay_seconds", delaySec);
     if (irreversible) this.d.engine.setLib(meta.libBlock);
 
     const signals = this.d.engine.ingest(event);

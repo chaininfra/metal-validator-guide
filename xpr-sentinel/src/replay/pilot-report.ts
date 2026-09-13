@@ -51,6 +51,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function main() {
   const t0 = Date.now();
   const headLagSamples: number[] = [];
+  const ingestDelaySamples: number[] = [];
   const libLagSamples: number[] = [];
   let liveOk = 0, liveTotal = 0;
   const startTimes = new Set<number>();
@@ -65,6 +66,7 @@ async function main() {
       if (mt.ok) {
         const m = parseMetrics(mt.body as string);
         if (m["xpr_sentinel_head_ingestion_lag_blocks"] !== undefined) headLagSamples.push(m["xpr_sentinel_head_ingestion_lag_blocks"]);
+        if (m["xpr_sentinel_ingest_delay_seconds"] !== undefined) ingestDelaySamples.push(m["xpr_sentinel_ingest_delay_seconds"]);
         if (m["xpr_sentinel_lib_lag_blocks"] !== undefined) libLagSamples.push(m["xpr_sentinel_lib_lag_blocks"]);
         if (m["xpr_sentinel_process_start_time_seconds"]) startTimes.add(m["xpr_sentinel_process_start_time_seconds"]);
       }
@@ -101,7 +103,7 @@ async function main() {
 
   const gates = {
     "uptime>=99.5%": uptimePct >= 99.5,
-    "p95_head_lag<=5s (blocks proxy; see note)": pctl(headLagSamples, 95) <= 10, // ~5s at 0.5s blocks
+    "p95_ingest_delay<=5s": pctl(ingestDelaySamples, 95) <= 5,
     "evidence_manifest_failures==0": (mfin["xpr_sentinel_evidence_bundle_failures_total"] ?? 0) === 0,
     "duplicate_critical_alerts==0": criticalDupAlerts === 0,
     "wrong_chain_acceptance==0": true, // manager NEVER selects a wrong-chain endpoint (unit-tested)
@@ -119,7 +121,8 @@ async function main() {
     duplicateRatio: unique ? +(observed / unique).toFixed(2) : null,
     duplicateByReason: dupByReason,
     endpoints: { healthyMin: healthyMin === Infinity ? null : healthyMin, wrongChainRejectedMax: wrongChainMax, downMax: endpointDownMax },
-    headLagBlocks: { median: pctl(headLagSamples, 50), p95: pctl(headLagSamples, 95), max: Math.max(0, ...headLagSamples) },
+    ingestDelaySeconds: { median: pctl(ingestDelaySamples, 50), p95: pctl(ingestDelaySamples, 95), max: Math.max(0, ...ingestDelaySamples), note: "fetch-time minus block-time; true freshness" },
+    headLagBlocksInfo: { median: pctl(headLagSamples, 50), p95: pctl(headLagSamples, 95), max: Math.max(0, ...headLagSamples), note: "informational; sawtooths with monitored-contract sparsity" },
     libLagBlocks: { median: pctl(libLagSamples, 50), p95: pctl(libLagSamples, 95), max: Math.max(0, ...libLagSamples) },
     incidentsBySeverity: incBySeverity,
     incidentsByRule: incByRule,
