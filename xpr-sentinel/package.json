@@ -24,7 +24,8 @@
     "migrate": "tsx src/store/migrate.ts",
     "scam-report": "tsx src/replay/scam-report.ts",
     "pilot-report": "tsx src/replay/pilot-report.ts",
-    "replay:xprdrops": "tsx src/replay/xprdrops.ts"
+    "replay:xprdrops": "tsx src/replay/xprdrops.ts",
+    "test-alert": "tsx src/replay/test-alert.ts"
   },
   "dependencies": {
     "pg": "^8.13.1",
