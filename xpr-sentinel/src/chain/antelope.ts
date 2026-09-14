@@ -101,6 +101,45 @@ export class ByteReader {
   }
 }
 
+/**
+ * fc::crypto::public_key = static_variant<K1(0), R1(1), WA(2)>.
+ * K1/R1: 33-byte compressed key. WA: 33-byte key + user_presence(uint8) + rpid(string).
+ * We only need byte-accurate consumption; the value is returned as a tagged hex string.
+ */
+function readPublicKey(r: ByteReader): string {
+  const type = r.u8();
+  if (type === 0 || type === 1) {
+    const key = r.bytesN(33);
+    return `PUB_${type === 0 ? "K1" : "R1"}_${Buffer.from(key).toString("hex")}`;
+  }
+  if (type === 2) {
+    const key = r.bytesN(33);
+    const userPresence = r.u8();
+    const rpid = r.string();
+    return `PUB_WA_${Buffer.from(key).toString("hex")}_${userPresence}_${rpid}`;
+  }
+  throw new Error(`unknown public_key type ${type}`);
+}
+
+/**
+ * fc::crypto::signature = static_variant<K1(0), R1(1), WA(2)>.
+ * K1/R1: 65-byte compact signature. WA: 65-byte sig + auth_data(bytes) + client_json(string).
+ */
+function readSignature(r: ByteReader): string {
+  const type = r.u8();
+  if (type === 0 || type === 1) {
+    const sig = r.bytesN(65);
+    return `SIG_${type === 0 ? "K1" : "R1"}_${Buffer.from(sig).toString("hex")}`;
+  }
+  if (type === 2) {
+    const sig = r.bytesN(65);
+    const authData = r.bytes();
+    const clientJson = r.string();
+    return `SIG_WA_${Buffer.from(sig).toString("hex")}_${Buffer.from(authData).toString("hex")}_${clientJson}`;
+  }
+  throw new Error(`unknown signature type ${type}`);
+}
+
 export interface Abi {
   version?: string;
   types?: Array<{ new_type_name: string; type: string }>;
@@ -167,6 +206,19 @@ export class AbiDeserializer {
       case "bytes": return Buffer.from(r.bytes()).toString("hex");
       case "string": return r.string();
       case "checksum256": case "transaction_id": return r.checksum256();
+      case "checksum160": return Buffer.from(r.bytesN(20)).toString("hex");
+      case "checksum512": return Buffer.from(r.bytesN(64)).toString("hex");
+      case "float32": { const b = r.bytesN(4); return new DataView(b.buffer, b.byteOffset, 4).getFloat32(0, true); }
+      case "float64": { const b = r.bytesN(8); return new DataView(b.buffer, b.byteOffset, 8).getFloat64(0, true); }
+      case "float128": return Buffer.from(r.bytesN(16)).toString("hex");
+      case "int128": case "uint128": return Buffer.from(r.bytesN(16)).toString("hex");
+      // time_point: int64 microseconds since unix epoch; time_point_sec: uint32 seconds.
+      case "time_point": { const us = r.i64(); return new Date(Number(us / 1000n)).toISOString(); }
+      case "time_point_sec": { const s = r.u32(); return new Date(s * 1000).toISOString(); }
+      // block_timestamp_type: uint32 slot, 500ms per slot since 2000-01-01T00:00:00Z.
+      case "block_timestamp_type": { const slot = r.u32(); return new Date(946684800000 + slot * 500).toISOString(); }
+      case "public_key": return readPublicKey(r);
+      case "signature": return readSignature(r);
       case "symbol_code": return decodeSymbol(r.u64()).code;
       case "symbol": { const s = decodeSymbol(r.u64()); return `${s.precision},${s.code}`; }
       case "asset": {

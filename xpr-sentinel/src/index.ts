@@ -137,8 +137,13 @@ async function main() {
         try { const res = await getAbi(ep.url, c); if (res?.abi) abiCache.set(c, res.abi as Abi); } catch { /* ignore */ }
       }
     })();
-    ship.start();
-    log.info("SHIP live source enabled", { url: cfg.chain.ship.url, startBlock });
+    // SHIP is supplementary: a start failure must NEVER take down Hyperion monitoring.
+    try {
+      ship.start();
+      log.info("SHIP live source enabled", { url: cfg.chain.ship.url, startBlock });
+    } catch (err) {
+      log.error("SHIP failed to start; continuing on Hyperion only", { error: String(err) });
+    }
   } else {
     log.info("SHIP disabled (pending ChainInfra tunnel/key validation) — running on Hyperion", {});
   }

@@ -119,10 +119,39 @@ export class ShipClient {
     try { this.ws?.close(); } catch { /* ignore */ }
   }
 
+  /**
+   * Resolve the WebSocket constructor from the runtime global. Read via
+   * `globalThis` (never the bare identifier) so a runtime without it yields
+   * `undefined` instead of a ReferenceError. Requires Node >= 22.4 (global
+   * WebSocket). If absent, SHIP stays disabled and Hyperion keeps running.
+   */
+  private wsCtor(): typeof WebSocket {
+    const WS = (globalThis as { WebSocket?: typeof WebSocket }).WebSocket;
+    if (typeof WS !== "function") {
+      throw new Error("global WebSocket unavailable (need Node >= 22.4); SHIP cannot start");
+    }
+    return WS;
+  }
+
   private open(): void {
     if (this.closed) return;
     this.gotAbi = false;
-    const ws = new WebSocket(this.opts.url);
+    let ws: WebSocket;
+    try {
+      const WS = this.wsCtor();
+      ws = new WS(this.opts.url);
+    } catch (err) {
+      // NEVER fatal: SHIP is a supplementary low-latency source; Hyperion remains
+      // the authoritative fallback. Log, count, and retry with backoff.
+      this.connected = false;
+      this.cb.onError?.(err);
+      if (this.closed) return;
+      this.reconnects += 1;
+      const delay = Math.min(30000, 1000 * this.reconnects);
+      this.log.error("ship ws construct failed; will retry (Hyperion unaffected)", { error: String(err), reconnects: this.reconnects, delayMs: delay });
+      setTimeout(() => this.open(), delay);
+      return;
+    }
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     ws.onopen = () => this.log.info("ship ws open", { url: redactWsUrl(this.opts.url) });
