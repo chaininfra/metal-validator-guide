@@ -90,6 +90,7 @@ export function protocolDraft(signal: AlertSignal, _cfg: Config): DetectionDraft
     supersedes: null,
     evidence: { hits: inc.hits, scoreBreakdown: inc.scoreBreakdown, keyEvents: inc.keyEvents, reason: signal.reason },
     sourceEvent: trig ?? { firstTrxId: inc.firstTrxId, firstBlockNum: inc.firstBlockNum },
+    attribution: (trig?.attribution as Record<string, unknown> | undefined) ?? null,
   };
   return { record, deliverNow: decision.deliverNow, reasonCode: decision.reasonCode };
 }
@@ -148,7 +149,7 @@ export function scamDraft(c: Campaign, kind: string, cfg: Config): DetectionDraf
     detectedAt: c.lastSeen,
     blockNum: first?.blockNum ?? null,
     trxId: first?.trxId ?? null,
-    actionOrdinal: null,
+    actionOrdinal: c.firstActionOrdinal ?? null,
     globalSequence: null,
     account: c.sender,
     contract: c.tokenContract,
@@ -176,6 +177,7 @@ export function scamDraft(c: Campaign, kind: string, cfg: Config): DetectionDraf
       liquidityEvidence: c.liquidityEvidence, sampleTransactions: c.sampleTransactions,
     },
     sourceEvent: { representativeQuantity: c.representativeQuantity, sampleMemoHash: c.sampleMemoHash, firstSeen: c.firstSeen, lastSeen: c.lastSeen },
+    attribution: (c.initiatorAttribution as Record<string, unknown> | undefined) ?? null,
   };
   return { record, deliverNow: decision.deliverNow, reasonCode: decision.reasonCode };
 }

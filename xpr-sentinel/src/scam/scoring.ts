@@ -66,20 +66,23 @@ export function computeCampaignScore(flags: CampaignSignalFlags, cfg: Config): S
  * unicode/confusable tricks, a known-malicious domain, or a wallet-connect /
  * credential request.
  */
-export function hasCampaignEvidence(flags: CampaignSignalFlags, recipientCount: number): boolean {
-  const hardPhishing =
+export function hasCampaignEvidence(flags: CampaignSignalFlags, recipientCount: number, tokenTrusted = false): boolean {
+  // Independent malicious indicators — sufficient on their own.
+  const maliciousIndicator =
     flags.knownMaliciousDomain ||
     flags.walletConnectOrCredential ||
     flags.trustedSymbolImpersonation ||
-    flags.unicodeConfusable;
-  return (
-    hardPhishing ||
+    flags.unicodeConfusable ||
     flags.untrustedDomain ||
-    flags.rewardMismatch ||
+    flags.rewardMismatch;
+  // Distribution-shape signals (mass / repeated identical memo). For a TRUSTED token these are
+  // EXPECTED protocol behavior (e.g. a DEX swap-output memo repeated to many users) and are NOT
+  // campaign evidence unless combined with an independent malicious indicator above.
+  const distribution =
     flags.recipients10in10m ||
     flags.recipients50in1h ||
-    (flags.identicalMemo && recipientCount >= 2)
-  );
+    (flags.identicalMemo && recipientCount >= 2);
+  return maliciousIndicator || (distribution && !tokenTrusted);
 }
 
 export function classifyCampaign(
@@ -88,6 +91,7 @@ export function classifyCampaign(
   tokenUnknown: boolean,
   recipientCount: number,
   cfg: Config,
+  tokenTrusted = false,
 ): { classification: CampaignClassification; severity: CampaignSeverity; confidence: number } {
   const t = cfg.scam.thresholds;
   const confidence = Math.max(0.05, Math.min(0.99, score / 125));
@@ -108,7 +112,7 @@ export function classifyCampaign(
 
   // Risk indicators alone (unverified token / no liquidity, low score, no campaign
   // evidence) are informational — NOT a scam/phishing campaign alert.
-  if (!flags.knownMaliciousDomain && !hasCampaignEvidence(flags, recipientCount)) {
+  if (!flags.knownMaliciousDomain && !hasCampaignEvidence(flags, recipientCount, tokenTrusted)) {
     const classification: CampaignClassification = tokenUnknown ? "unverified-token" : "insufficient-evidence";
     return { classification, severity: "INFORMATIONAL", confidence };
   }

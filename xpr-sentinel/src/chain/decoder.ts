@@ -1,4 +1,5 @@
 import type { Asset, Authorization, NormalizedEvent, ActionKind } from "../types/events";
+import type { TraceAction } from "../detect/attribution";
 import { parseAsset } from "../util/asset";
 import { sha256Canonical } from "../util/hash";
 
@@ -25,6 +26,8 @@ export interface HyperionAction {
   action_ordinal?: number;
   creator_action_ordinal?: number;
   producer?: string;
+  /** Optional full transaction trace ancestry (SHIP attaches this; Hyperion does not). */
+  trace?: TraceAction[];
 }
 
 export interface DecodeContext {
@@ -134,6 +137,16 @@ export function decodeAction(a: HyperionAction, ctx: DecodeContext): NormalizedE
   if (mv.to) evt.to = mv.to;
   if (mv.memo !== undefined) evt.memo = mv.memo;
   if (ctx.confirmationTime) evt.confirmationTime = ctx.confirmationTime;
+  // Trace ancestry: SHIP supplies the full transaction trace; Hyperion supplies only this
+  // action (a partial single-action trace — root resolvable only if it is itself top-level).
+  evt.trace = a.trace ?? [{
+    actionOrdinal: evt.actionOrdinal,
+    creatorActionOrdinal: evt.creatorActionOrdinal,
+    account: contract,
+    name: action,
+    receiver: primaryReceiver,
+    authorization: evt.authorization,
+  }];
   return evt;
 }
 

@@ -1,4 +1,5 @@
 import type { LibStatus, NormalizedEvent } from "./events";
+import { attributeAction, type Attribution } from "../detect/attribution";
 
 export type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "INFORMATIONAL";
 
@@ -81,6 +82,8 @@ export interface SerializedEvent {
   libStatus: LibStatus;
   ingestionEndpoint: string;
   rawActionHash: string;
+  /** Trace-based actor attribution for this action (initiator, method, confidence, root, path). */
+  attribution?: Attribution;
 }
 
 export function serializeEvent(e: NormalizedEvent): SerializedEvent {
@@ -103,6 +106,9 @@ export function serializeEvent(e: NormalizedEvent): SerializedEvent {
   if (e.from) out.from = e.from;
   if (e.to) out.to = e.to;
   if (e.memo !== undefined) out.memo = e.memo;
+  if (e.trace && e.trace.length) {
+    out.attribution = attributeAction(e.trace, e.actionOrdinal, { from: e.from ?? null, to: e.to ?? null });
+  }
   if (e.asset) {
     out.asset = {
       rawAmount: e.asset.rawAmount.toString(),

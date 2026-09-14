@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery } from "./types";
+import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery, EnrichmentRecord } from "./types";
 import type { Incident } from "../types/incidents";
 
 /**
@@ -20,6 +20,9 @@ export class PostgresStore implements Store {
     });
     await this.pool.query("SELECT 1 FROM detections LIMIT 1").catch(() => {
       throw new Error("PostgresStore: detections schema missing. Run migrations (npm run migrate) to apply 002_alerts.sql.");
+    });
+    await this.pool.query("SELECT attribution FROM detections LIMIT 1").catch(() => {
+      throw new Error("PostgresStore: attribution schema missing. Run migrations (npm run migrate) to apply 003_attribution.sql.");
     });
   }
   async close(): Promise<void> {
@@ -116,9 +119,9 @@ export class PostgresStore implements Store {
          token_contract, token_symbol, token_precision, rule_ids, rule_versions, severity,
          classification, confidence, score, score_breakdown, signals, routing_decision,
          routing_reason, routing_policy_version, recipient_count, event_count, dedup_of,
-         supersedes, evidence, source_event)
+         supersedes, evidence, source_event, attribution)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
-              $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
+              $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)
        ON CONFLICT (id) DO NOTHING`,
       [
         d.id, d.chainId, d.category, d.subjectId, d.campaignKey, d.signalKind, d.detectedAt,
@@ -127,7 +130,7 @@ export class PostgresStore implements Store {
         d.ruleIds, JSON.stringify(d.ruleVersions), d.severity, d.classification, d.confidence,
         d.score, JSON.stringify(d.scoreBreakdown), d.signals, d.routingDecision, d.routingReason,
         d.routingPolicyVersion, d.recipientCount, d.eventCount, d.dedupOf, d.supersedes,
-        JSON.stringify(d.evidence), JSON.stringify(d.sourceEvent),
+        JSON.stringify(d.evidence), JSON.stringify(d.sourceEvent), JSON.stringify(d.attribution ?? {}),
       ],
     );
     return (res.rowCount ?? 0) > 0;
@@ -209,6 +212,17 @@ export class PostgresStore implements Store {
       labeledAt: new Date(r.labeled_at).toISOString(),
     }));
   }
+
+  async addEnrichment(e: EnrichmentRecord): Promise<void> {
+    await this.pool.query(
+      "INSERT INTO detection_enrichments(detection_id, source, kind, data) VALUES($1,$2,$3,$4)",
+      [e.detectionId, e.source, e.kind, JSON.stringify(e.data)],
+    );
+  }
+  async listEnrichments(detectionId: string): Promise<EnrichmentRecord[]> {
+    const res = await this.pool.query("SELECT * FROM detection_enrichments WHERE detection_id=$1 ORDER BY created_at ASC", [detectionId]);
+    return res.rows.map((r) => ({ detectionId: r.detection_id, source: r.source, kind: r.kind, data: r.data ?? {} }));
+  }
 }
 
 function detectionWhere(q: DetectionQuery): { where: string; params: unknown[] } {
@@ -240,6 +254,6 @@ function rowToDetection(r: Record<string, any>): DetectionRecord {
     recipientCount: r.recipient_count !== null ? Number(r.recipient_count) : null,
     eventCount: r.event_count !== null ? Number(r.event_count) : null,
     dedupOf: r.dedup_of ?? null, supersedes: r.supersedes ?? null,
-    evidence: r.evidence ?? {}, sourceEvent: r.source_event ?? {},
+    evidence: r.evidence ?? {}, sourceEvent: r.source_event ?? {}, attribution: r.attribution ?? {},
   };
 }

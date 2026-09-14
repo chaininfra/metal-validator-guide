@@ -59,6 +59,10 @@ export interface Campaign {
   resurgence?: { dormantSec: number; previousLastSeen: string };
   clusterDomainCampaigns?: string[];
   clusterMemoCampaigns?: string[];
+  /** Trace-based attribution for the representative (first) transfer of this campaign. */
+  initiatorAttribution?: import("../detect/attribution").Attribution;
+  /** Action ordinal of the representative transfer (for enrichment lookups). */
+  firstActionOrdinal?: number;
 }
 
 export interface ScamSignal {

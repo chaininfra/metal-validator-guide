@@ -10,16 +10,19 @@ import { AlertRouter } from "./alert/router";
 import { Pipeline } from "./pipeline";
 import { EndpointManager } from "./chain/endpoints";
 import { Collector } from "./chain/collector";
-import { getAccount, getCurrencyBalance, getCodeHash, getTableRows, getAbi } from "./chain/client";
+import { getAccount, getCurrencyBalance, getCodeHash, getTableRows, getAbi, getTransaction } from "./chain/client";
+import { enrichDetectionAttribution, hyperionTraceToActions } from "./detect/enrich";
 import { ShipClient, type ShipActionEvent } from "./chain/ship";
 import type { Abi } from "./chain/antelope";
 import type { HyperionAction } from "./chain/decoder";
+import type { TraceAction } from "./detect/attribution";
 import { RULE_DOCS } from "./detect/ruleDocs";
 import { ScamEngine } from "./scam/engine";
 import { buildScamApi } from "./scam/api";
 import { fetchLiquidTokensMulti } from "./scam/liquidity";
 import { NotificationGateway } from "./alert/gateway";
 import { postJson } from "./alert/sinks/webhook";
+import { formatTelegramAlert } from "./alert/format";
 import type { Campaign } from "./scam/types";
 import { Logger, rootLogger } from "./util/logger";
 import type { NormalizedEvent } from "./types/events";
@@ -91,12 +94,27 @@ async function main() {
   const shadow = cfg.pilot.env === "shadow" || cfg.pilot.alertMode === "test";
   const deliverScamTelegram = async (c: Campaign): Promise<boolean> => {
     if (shadow || !cfg.alerts.telegram.botToken || !cfg.alerts.telegram.chatId) return false;
-    const dom = c.primaryDomain ? c.primaryDomain.replace(/\./g, "[.]") : "none";
-    const rate = c.rateInsufficientSample ? "insufficient sample" : `${c.transfersPerMinute}/min`;
-    const text = `${c.severity} — Scam/phishing campaign (${c.classification}, conf ${c.confidence})\n` +
-      `sender ${c.sender} token ${c.representativeQuantity}@${c.tokenContract} [${c.symbolStatus}]\n` +
-      `recipients ${c.recipientCount} rate ${rate} domain ${dom} (${c.domainVerdict ?? "none"})\n` +
-      `signals: ${c.signals.join(", ")}\nDo not open the URL or connect a wallet. Receiving a token != interaction.`;
+    const first = c.sampleTransactions[0];
+    const windowMin = Math.max(0, (Date.parse(c.lastSeen) - Date.parse(c.firstSeen)) / 60000);
+    const evidence = [...c.signals];
+    if (c.primaryDomain) evidence.push(`domain ${c.primaryDomain} (${c.domainVerdict ?? "unverified"})`);
+    const text = formatTelegramAlert({
+      headline: `${c.severity} — ${c.classification === "high-confidence-phishing" ? "Phishing campaign" : "Suspicious token campaign"}`,
+      attribution: c.initiatorAttribution ?? null,
+      origin: c.initiatorAttribution?.rootContract ? `${c.initiatorAttribution.rootContract}::${c.initiatorAttribution.rootAction}` : null,
+      transferFrom: c.sender,
+      transferTo: first?.recipient ?? null,
+      asset: `${c.representativeQuantity}@${c.tokenContract} [${c.symbolStatus}]`,
+      recipient: c.recipientCount > 1 ? `${first?.recipient ?? "?"} (+${c.recipientCount - 1} more)` : (first?.recipient ?? null),
+      campaign: { events: c.transferCount, recipients: c.recipientCount, windowMin },
+      rate: { perMinute: c.transfersPerMinute, insufficientSample: c.rateInsufficientSample, events: c.transferCount, windowMin },
+      evidence,
+      confidence: c.confidence,
+      blockNum: first?.blockNum ?? null,
+      utc: first?.time ?? null,
+      explorerTxUrl: first?.trxId ? cfg.chain.explorerTxUrl + first.trxId : null,
+      hasUrlEvidence: !!c.primaryDomain,
+    });
     await postJson(`https://api.telegram.org/bot${cfg.alerts.telegram.botToken}/sendMessage`,
       { chat_id: cfg.alerts.telegram.chatId, text }, cfg.alerts.retry);
     return true;
@@ -105,6 +123,14 @@ async function main() {
     cfg, store, metrics, logger: log,
     deliverProtocol: async (signal, allowNetwork) => (await router.deliver(signal, { allowNetwork })).deliveredNetwork,
     deliverScam: deliverScamTelegram,
+    enrichAttribution: async (detectionId) => {
+      const ep = endpoints.pick();
+      if (!ep) return;
+      await enrichDetectionAttribution({
+        store,
+        fetchTrace: async (trxId) => hyperionTraceToActions(await getTransaction(ep.url, trxId)),
+      }, detectionId);
+    },
   });
   scam.setRecorder((c, kind) => gateway.handleScam(c, kind).then(() => undefined));
 
@@ -174,10 +200,18 @@ async function main() {
         onBlock: async (b) => {
           metrics.setGauge("xpr_sentinel_ship_source_block", b.thisBlock.block_num);
           metrics.setGauge("xpr_sentinel_ship_reconnects", ship?.reconnects ?? 0);
+          // SHIP supplies COMPLETE trace ancestry: group the block's action traces by
+          // transaction so each event carries its transaction's full trace for attribution.
+          const traceByTrx = new Map<string, TraceAction[]>();
+          for (const a of b.actions) {
+            const arr = traceByTrx.get(a.trxId) ?? [];
+            arr.push(shipTrace(a));
+            traceByTrx.set(a.trxId, arr);
+          }
           for (const a of b.actions) {
             if (a.decoded) metrics.inc("xpr_sentinel_ship_decoded_actions_total");
             else metrics.inc("xpr_sentinel_ship_undecodable_actions_total");
-            await pipeline.processAction(shipToHyperion(a, b.lib), { endpointName: "ship:chaininfra", retrievedAt: new Date().toISOString(), libBlock: b.lib, polledContract: a.account });
+            await pipeline.processAction(shipToHyperion(a, b.lib, traceByTrx.get(a.trxId)), { endpointName: "ship:chaininfra", retrievedAt: new Date().toISOString(), libBlock: b.lib, polledContract: a.account });
           }
           for (const sig of engine.promote(b.lib)) await gateway.handleProtocol(sig);
           await pipeline.persistCursor();
@@ -252,7 +286,18 @@ function registerMetricHelp(m: Metrics): Metrics {
 }
 
 /** Map a SHIP-decoded action to the HyperionAction shape the pipeline/decoder consume. */
-function shipToHyperion(a: ShipActionEvent, _lib: number): HyperionAction {
+function shipTrace(a: ShipActionEvent): TraceAction {
+  return {
+    actionOrdinal: a.actionOrdinal,
+    creatorActionOrdinal: a.creatorActionOrdinal,
+    account: a.account,
+    name: a.name,
+    receiver: a.receiver,
+    authorization: a.authorization,
+  };
+}
+
+function shipToHyperion(a: ShipActionEvent, _lib: number, trace?: TraceAction[]): HyperionAction {
   return {
     "@timestamp": a.blockTime,
     timestamp: a.blockTime,
@@ -264,6 +309,7 @@ function shipToHyperion(a: ShipActionEvent, _lib: number): HyperionAction {
     global_sequence: a.globalSequence,
     action_ordinal: a.actionOrdinal,
     creator_action_ordinal: a.creatorActionOrdinal,
+    trace,
   } as HyperionAction;
 }
 

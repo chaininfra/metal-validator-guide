@@ -1,4 +1,4 @@
-import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery } from "./types";
+import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery, EnrichmentRecord } from "./types";
 import type { Incident } from "../types/incidents";
 
 /** In-memory store for tests, replay, and lightweight local runs. */
@@ -10,6 +10,7 @@ export class MemoryStore implements Store {
   private detections = new Map<string, DetectionRecord>();
   private notifications = new Map<string, NotificationRecord>();
   private labels: AnalystLabel[] = [];
+  private enrichments: EnrichmentRecord[] = [];
 
   async init(): Promise<void> {
     /* no-op */
@@ -106,6 +107,13 @@ export class MemoryStore implements Store {
   }
   async listAnalystLabels(detectionId: string): Promise<AnalystLabel[]> {
     return this.labels.filter((l) => l.detectionId === detectionId).map((l) => ({ ...l }));
+  }
+
+  async addEnrichment(e: EnrichmentRecord): Promise<void> {
+    this.enrichments.push(structuredCloneSafe(e));
+  }
+  async listEnrichments(detectionId: string): Promise<EnrichmentRecord[]> {
+    return this.enrichments.filter((e) => e.detectionId === detectionId).map(structuredCloneSafe);
   }
 }
 

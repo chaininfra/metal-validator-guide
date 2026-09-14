@@ -65,3 +65,8 @@ export async function getCodeHash(base: string, account: string, timeoutMs?: num
 export async function getAbi(base: string, account: string, timeoutMs?: number): Promise<any> {
   return httpJson(`${base}/v1/chain/get_abi`, { method: "POST", body: JSON.stringify({ account_name: account }), timeoutMs });
 }
+
+/** Hyperion v2 transaction trace (read-only). Used to enrich attribution when SHIP ancestry is absent. */
+export async function getTransaction(base: string, trxId: string, timeoutMs?: number): Promise<any> {
+  return httpJson(`${base}/v2/history/get_transaction?id=${encodeURIComponent(trxId)}`, { timeoutMs });
+}

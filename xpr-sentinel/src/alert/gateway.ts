@@ -37,6 +37,8 @@ export interface GatewayDeps {
   deliverProtocol?: (signal: AlertSignal, allowNetwork: boolean) => Promise<boolean>;
   /** Deliver a scam campaign to Telegram. Returns whether delivery succeeded. */
   deliverScam?: (c: Campaign) => Promise<boolean>;
+  /** Best-effort attribution enrichment for a newly-persisted detection (no re-notification). */
+  enrichAttribution?: (detectionId: string) => Promise<void>;
 }
 
 const TELEGRAM_CHANNEL = "telegram";
@@ -85,6 +87,14 @@ export class NotificationGateway {
     const inserted = await this.d.store.recordDetection(rec);
     this.d.metrics.inc("xpr_sentinel_detections_persisted_total", { category, decision: rec.routingDecision });
     this.d.metrics.inc("xpr_sentinel_routing_decisions_total", { category, reason: rec.routingReason });
+
+    // Best-effort attribution enrichment for a newly-persisted detection whose attribution is
+    // unresolved (e.g. Hyperion single-action source). Appends a linked record; never re-notifies.
+    if (inserted && this.d.enrichAttribution) {
+      const attr = rec.attribution as { method?: string; initiator?: string | null } | null | undefined;
+      const unresolved = !attr || !attr.initiator || attr.method === "unresolved" || attr.method === undefined;
+      if (unresolved) void this.d.enrichAttribution(rec.id).catch(() => undefined);
+    }
 
     const wantDeliver = draft.deliverNow && !killed && !shadow;
 

@@ -38,6 +38,16 @@ export interface DetectionRecord {
   supersedes: string | null;
   evidence: Record<string, unknown>;
   sourceEvent: unknown;
+  /** Trace-based attribution (initiator, method, confidence, root action, inline path). */
+  attribution?: Record<string, unknown> | null;
+}
+
+/** Append-only enrichment linked to a detection (e.g. Hyperion-resolved attribution). */
+export interface EnrichmentRecord {
+  detectionId: string;
+  source: string;
+  kind: string;
+  data: Record<string, unknown>;
 }
 
 export interface NotificationRecord {
@@ -130,6 +140,10 @@ export interface Store {
   // analyst feedback (separate, append-only; never mutates detections)
   addAnalystLabel(l: AnalystLabel): Promise<void>;
   listAnalystLabels(detectionId: string): Promise<AnalystLabel[]>;
+
+  // append-only attribution enrichment (never mutates the immutable detection)
+  addEnrichment(e: EnrichmentRecord): Promise<void>;
+  listEnrichments(detectionId: string): Promise<EnrichmentRecord[]>;
 
   // endpoint health snapshot (for API)
   setEndpointHealth(records: EndpointHealthRecord[]): Promise<void>;

@@ -72,6 +72,12 @@ export interface NormalizedEvent {
   rawActionHash: string;
   /** The untouched raw action object, retained for evidence bundles. */
   raw: unknown;
+  /**
+   * Transaction trace ancestry for actor attribution. SHIP supplies the COMPLETE set of
+   * the transaction's action traces; Hyperion polling supplies only this action (partial,
+   * enrichable later). Used to derive the initiator from the root action's authorization.
+   */
+  trace?: import("../detect/attribution").TraceAction[];
 }
 
 /** Stable dedup key for an action across polls/endpoints/forks. */

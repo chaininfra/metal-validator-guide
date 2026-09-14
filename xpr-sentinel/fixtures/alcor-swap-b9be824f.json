@@ -1,0 +1,342 @@
+{
+  "note": "Recovered read-only from Hyperion (protonuk). Expected Alcor swap settlement routed via xminers::mine. swap.alcor is the DEX router (contract-generated inline transfer), NOT an attacker. Initiator = ammk@active (root xminers::mine). Historical: 2026-09-14T00:18:00.500Z, BEFORE routing deploy 2026-09-14T04:21:38Z.",
+  "trxId": "b9be824f4a5586e0ae1efa157878e9011a956e6201d438b2299dd7d2cc1ac25c",
+  "blockNum": 403309883,
+  "blockId": "180a053b15625f365863e21a109fcbeb53351aa88cc7f9d5319b69e20e247ca8",
+  "timestamp": "2026-09-14T00:18:00.500",
+  "targetActionOrdinal": 18,
+  "targetTransfer": {
+    "from": "swap.alcor",
+    "to": "ammu",
+    "quantity": "5.2150 LOAN",
+    "contract": "loan.token",
+    "memo": "Swap tokenOut - Pool ID #591"
+  },
+  "trace": [
+    {
+      "actionOrdinal": 1,
+      "creatorActionOrdinal": 0,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "mine",
+      "authorization": [
+        {
+          "actor": "ammk",
+          "permission": "active"
+        },
+        {
+          "actor": "ammk",
+          "permission": "active"
+        }
+      ],
+      "data": {}
+    },
+    {
+      "actionOrdinal": 2,
+      "creatorActionOrdinal": 1,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammk",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "ammk",
+        "to": "ammu",
+        "quantity": "0.7168 XPR",
+        "memo": "1|mine"
+      }
+    },
+    {
+      "actionOrdinal": 3,
+      "creatorActionOrdinal": 1,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "step",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ],
+      "data": {}
+    },
+    {
+      "actionOrdinal": 6,
+      "creatorActionOrdinal": 3,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "ammu",
+        "to": "swap.alcor",
+        "quantity": "0.7168 XPR",
+        "memo": "swapexactin#9378#ammu#0.00000000 METAL@xtokens#0"
+      }
+    },
+    {
+      "actionOrdinal": 7,
+      "creatorActionOrdinal": 3,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "step",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ],
+      "data": {}
+    },
+    {
+      "actionOrdinal": 9,
+      "creatorActionOrdinal": 6,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "ammu",
+        "to": "swap.alcor",
+        "quantity": "0.7168 XPR",
+        "memo": "swapexactin#9378#ammu#0.00000000 METAL@xtokens#0"
+      }
+    },
+    {
+      "actionOrdinal": 10,
+      "creatorActionOrdinal": 9,
+      "receiver": "xtokens",
+      "account": "xtokens",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "swap.alcor",
+        "to": "ammu",
+        "quantity": "0.01480278 METAL",
+        "memo": "Swap tokenOut - Pool ID #9378"
+      }
+    },
+    {
+      "actionOrdinal": 11,
+      "creatorActionOrdinal": 9,
+      "receiver": "swap.alcor",
+      "account": "swap.alcor",
+      "name": "logswap",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ],
+      "data": {}
+    },
+    {
+      "actionOrdinal": 14,
+      "creatorActionOrdinal": 7,
+      "receiver": "xtokens",
+      "account": "xtokens",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "ammu",
+        "to": "swap.alcor",
+        "quantity": "0.01480278 METAL",
+        "memo": "swapexactin#591#ammu#0.0000 LOAN@loan.token#0"
+      }
+    },
+    {
+      "actionOrdinal": 15,
+      "creatorActionOrdinal": 7,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "step",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ],
+      "data": {}
+    },
+    {
+      "actionOrdinal": 17,
+      "creatorActionOrdinal": 14,
+      "receiver": "xtokens",
+      "account": "xtokens",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "ammu",
+        "to": "swap.alcor",
+        "quantity": "0.01480278 METAL",
+        "memo": "swapexactin#591#ammu#0.0000 LOAN@loan.token#0"
+      }
+    },
+    {
+      "actionOrdinal": 18,
+      "creatorActionOrdinal": 17,
+      "receiver": "loan.token",
+      "account": "loan.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "swap.alcor",
+        "to": "ammu",
+        "quantity": "5.2150 LOAN",
+        "memo": "Swap tokenOut - Pool ID #591"
+      }
+    },
+    {
+      "actionOrdinal": 19,
+      "creatorActionOrdinal": 17,
+      "receiver": "swap.alcor",
+      "account": "swap.alcor",
+      "name": "logswap",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ],
+      "data": {}
+    },
+    {
+      "actionOrdinal": 22,
+      "creatorActionOrdinal": 15,
+      "receiver": "loan.token",
+      "account": "loan.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "ammu",
+        "to": "simpledex",
+        "quantity": "5.2150 LOAN",
+        "memo": "swap:24:1:0"
+      }
+    },
+    {
+      "actionOrdinal": 23,
+      "creatorActionOrdinal": 15,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "finish",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ],
+      "data": {}
+    },
+    {
+      "actionOrdinal": 26,
+      "creatorActionOrdinal": 25,
+      "receiver": "simpledex",
+      "account": "simpledex",
+      "name": "logswap",
+      "authorization": [
+        {
+          "actor": "simpledex",
+          "permission": "active"
+        }
+      ],
+      "data": {}
+    },
+    {
+      "actionOrdinal": 27,
+      "creatorActionOrdinal": 25,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "simpledex",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "simpledex",
+        "to": "dex.protonnz",
+        "quantity": "0.0010 XPR",
+        "memo": "SimpleDEX V2: Protocol fee"
+      }
+    },
+    {
+      "actionOrdinal": 28,
+      "creatorActionOrdinal": 25,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "simpledex",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "simpledex",
+        "to": "ammu",
+        "quantity": "0.7172 XPR",
+        "memo": "SimpleDEX V2: Swap"
+      }
+    },
+    {
+      "actionOrdinal": 33,
+      "creatorActionOrdinal": 23,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ],
+      "data": {
+        "from": "ammu",
+        "to": "ammk",
+        "quantity": "0.7172 XPR",
+        "memo": "2|payback"
+      }
+    }
+  ]
+}

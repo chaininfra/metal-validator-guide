@@ -1,5 +1,6 @@
 import type { AlertSink } from "./types";
 import type { AlertPayload } from "../payload";
+import { formatTelegramAlert } from "../format";
 import { Backoff, sleep } from "../../util/backoff";
 
 export interface RetryCfg {
@@ -65,10 +66,22 @@ export class TelegramSink implements AlertSink {
   constructor(private botToken: string, private chatId: string, private retry: RetryCfg) {}
   async send(p: AlertPayload): Promise<void> {
     const url = `https://api.telegram.org/bot${this.botToken}/sendMessage`;
-    const text =
-      `[${p.severity}] XPR Sentinel ${p.incidentId} (${p.status})\n` +
-      `account ${p.account}\n${p.contract}::${p.action} ${p.signedQuantity ?? ""}\n` +
-      `block ${p.blockNum ?? "-"} tx ${p.trxId ?? "-"}\nrules ${p.triggeredRules.join(",")} score ${p.score}`;
+    const attr = p.attribution;
+    const text = formatTelegramAlert({
+      headline: `${p.severity} — Protocol/security incident (${p.status})`,
+      attribution: attr,
+      origin: attr?.rootContract ? `${attr.rootContract}::${attr.rootAction}` : `${p.contract}::${p.action}`,
+      transferFrom: attr?.transferFrom ?? null,
+      transferTo: attr?.transferTo ?? null,
+      asset: p.token ? `${p.signedQuantity ?? ""} ${p.token.symbol}@${p.token.contract}`.trim() : (p.signedQuantity ?? null),
+      recipient: attr?.transferTo ?? null,
+      evidence: [...p.triggeredRules, p.reason].filter(Boolean),
+      blockNum: p.blockNum,
+      utc: p.utcTime,
+      explorerTxUrl: p.explorerTxUrl,
+      hasUrlEvidence: false,
+      observeOnly: true,
+    });
     await postJson(url, { chat_id: this.chatId, text }, this.retry);
   }
 }

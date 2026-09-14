@@ -2,6 +2,7 @@ import type { Config } from "../config";
 import type { Incident, SerializedEvent } from "../types/incidents";
 import type { DetectionState } from "../detect/state";
 import type { SignalKind } from "../detect/engine";
+import type { Attribution } from "../detect/attribution";
 
 export interface AlertPayload {
   incidentId: string;
@@ -31,6 +32,7 @@ export interface AlertPayload {
   reason: string;
   shadow: boolean;
   mode: string;
+  attribution: Attribution | null;
 }
 
 const RECOMMENDED_ACTIONS = [
@@ -84,6 +86,7 @@ export function buildAlertPayload(
     trxId: trigger?.trxId ?? incident.firstTrxId,
     explorerAccountUrl: cfg.chain.explorerAccountUrl + incident.account,
     explorerTxUrl: trigger?.trxId ? cfg.chain.explorerTxUrl + trigger.trxId : null,
+    attribution: trigger?.attribution ?? null,
     triggeredRules: incident.ruleIds,
     scoreBreakdown: incident.scoreBreakdown,
     parentAndInlineActions: incident.keyEvents.slice(-12),

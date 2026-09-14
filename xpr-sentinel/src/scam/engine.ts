@@ -14,6 +14,7 @@ import type { Campaign, ScamSignal } from "./types";
 import { buildWalletWarning } from "./warnings";
 import { writeManifestBundle } from "../evidence/bundle";
 import { postJson } from "../alert/sinks/webhook";
+import { attributeAction } from "../detect/attribution";
 
 interface CampaignInternal extends Campaign {
   recipients: Set<string>;
@@ -112,7 +113,20 @@ export class ScamEngine {
         symbolStatus: "UNKNOWN", sampleTransactions: [],
         recipients: new Set(), recipientTimes: [], amounts: [], lastSeenMs: tMs, emittedSeverity: "INFORMATIONAL", crossedThresholds: new Set(),
       };
+      // Attribution for the representative (first) transfer: derive the initiator from the
+      // transaction's root authorization + trace ancestry (NEVER from the transfer `from`).
+      c.firstActionOrdinal = e.actionOrdinal;
+      if (e.trace && e.trace.length) {
+        c.initiatorAttribution = attributeAction(e.trace, e.actionOrdinal, { from: e.from ?? null, to: e.to ?? null });
+      }
       this.campaigns.set(id, c);
+    }
+    // Upgrade an unresolved attribution as soon as a resolvable trace (typically SHIP's full
+    // ancestry) arrives for this campaign — improves future detections without mutating any
+    // already-persisted immutable record.
+    if (e.trace && e.trace.length && (!c.initiatorAttribution || c.initiatorAttribution.method === "unresolved")) {
+      const upgraded = attributeAction(e.trace, e.actionOrdinal, { from: e.from ?? null, to: e.to ?? null });
+      if (upgraded.method !== "unresolved") { c.initiatorAttribution = upgraded; c.firstActionOrdinal = e.actionOrdinal; }
     }
 
     // resurgence check
@@ -203,7 +217,7 @@ export class ScamEngine {
     };
 
     const scored = computeCampaignScore(flags, this.cfg);
-    const cls = classifyCampaign(scored.score, flags, !trusted, c.recipientCount, this.cfg);
+    const cls = classifyCampaign(scored.score, flags, !trusted, c.recipientCount, this.cfg, trusted);
     c.score = scored.score;
     c.scoreBreakdown = scored.breakdown;
     c.reasons = scored.reasons;
