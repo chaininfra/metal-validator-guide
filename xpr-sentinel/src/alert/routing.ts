@@ -81,7 +81,8 @@ export function decideDelivery(input: RoutingInput): RoutingResult {
   // protocol contracts are all core; only explicitly third-party/general scope is down-routed).
   const scope: ServiceScope = input.scope ?? "core_metallicus";
 
-  if (scope === "core_metallicus") return base; // full protocol/scam policy for core infra
+  // Both core scopes (network + Metallicus-operated) get the full immediate-paging policy.
+  if (scope === "core_network" || scope === "core_metallicus") return base;
 
   if (!base.deliverNow) return base; // already persist-only under the base policy
 

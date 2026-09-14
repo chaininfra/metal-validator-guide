@@ -64,8 +64,8 @@ export function protocolDraft(signal: AlertSignal, _cfg: Config, ctx?: RoutingCo
     actionable: hasInvariant || isGovSecurity,
     scope,
     crossScopeEscalation: crossScope,
-    // invariant/governance on core infra is a systemic concern
-    systemicImpact: (hasInvariant || isGovSecurity) && scope === "core_metallicus",
+    // invariant/governance on core infra (network system OR Metallicus-operated) is systemic
+    systemicImpact: (hasInvariant || isGovSecurity) && (scope === "core_network" || scope === "core_metallicus"),
   };
   const decision = decideDelivery(routingInput);
 

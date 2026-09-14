@@ -2,17 +2,23 @@
  * Service-scope registry — versioned classification of accounts/contracts by VERIFIED
  * operational responsibility, NOT by account-name appearance.
  *
- *   core_metallicus      — XPR system + Metallicus-operated products (Metal X, bridge, MD).
- *   ecosystem_third_party — verified third-party apps (e.g. Alcor DEX, arbitrage bots).
+ *   core_network          — XPR Network system/protocol contracts (eosio, eosio.token, …).
+ *   core_metallicus       — Metallicus-operated products (Metal X, bridge, Metal Dollar) whose
+ *                           ownership is supported by first-party product documentation.
+ *   ecosystem_third_party — third-party apps identified from observed on-chain behavior
+ *                           (e.g. Alcor DEX, arbitrage routers); ownership NOT independently verified.
  *   general_chain         — ordinary chain accounts (baseline/correlation).
  *   unknown               — not yet classified (default).
+ *
+ * core_network and core_metallicus share the same immediate paging priority; the split only
+ * keeps the OWNERSHIP LABELS accurate (system-level vs Metallicus-operated).
  *
  * Scope separates OPERATIONAL RESPONSIBILITY from technical severity and from the routing
  * decision. Changing scope never stops ingestion, persistence, baselining or fund-flow
  * correlation — it only affects whether the Metallicus-focused Telegram channel is paged.
  */
 
-export type ServiceScope = "core_metallicus" | "ecosystem_third_party" | "general_chain" | "unknown";
+export type ServiceScope = "core_network" | "core_metallicus" | "ecosystem_third_party" | "general_chain" | "unknown";
 
 export interface ScopeEntry {
   account: string;
@@ -23,42 +29,50 @@ export interface ScopeEntry {
   reviewedAt: string; // UTC date
 }
 
-export const SERVICE_SCOPE_VERSION = "2026-09-14.1";
+export const SERVICE_SCOPE_VERSION = "2026-09-14.2";
 
 /**
- * Default registry. Core entries are the documented XPR system + Metallicus/Metal X product
- * contracts (also the monitored set). Third-party entries are verified from directly observed
- * on-chain behavior (Alcor `swap.alcor::logswap` + "Swap tokenOut - Pool ID #…" settlement
- * memos; `xminers::mine/step/finish` arbitrage routing). Everything else defaults to unknown.
+ * Default registry.
+ *  - core_network: XPR Network system/protocol contracts.
+ *  - core_metallicus: Metallicus-operated products, per first-party (Metal X) product docs.
+ *  - ecosystem_third_party: identified from observed on-chain behavior only; ownership NOT verified.
+ * Everything else defaults to unknown. Ownership is never assumed from account name alone.
  */
 export const DEFAULT_SCOPE_REGISTRY: ScopeEntry[] = [
-  // ---- core Metallicus / XPR system ----
+  // ---- XPR Network system / protocol contracts (system-level, not a Metallicus product claim) ----
   ...([
-    ["eosio", "XPR system contract (chain governance/accounts), Metallicus-operated network"],
-    ["eosio.token", "XPR native token (XPR) system contract"],
-    ["eosio.msig", "XPR multisig system contract"],
-    ["eosio.wrap", "XPR privileged wrap system contract"],
-    ["proton.swaps", "Metal X AMM (Metallicus product)"],
-    ["lending.loan", "Metal X lending (Metallicus product)"],
-    ["loan.token", "Metal X LOAN token (Metallicus product)"],
-    ["xtokens", "Metal bridge token contract (Metallicus product)"],
-    ["xmd.token", "Metal Dollar (Metallicus product)"],
-    ["blocklist", "XPR core blocklist contract"],
-    ["webauthn", "XPR core WebAuthn contract"],
+    ["eosio", "XPR Network system contract (chain governance/accounts)"],
+    ["eosio.token", "XPR Network native-token (XPR) system contract"],
+    ["eosio.msig", "XPR Network multisig system contract"],
+    ["eosio.wrap", "XPR Network privileged wrap system contract"],
+    ["blocklist", "XPR Network system-level blocklist contract"],
+    ["webauthn", "XPR Network system-level WebAuthn contract"],
+  ] as [string, string][]).map(([account, evidence]) => ({
+    account, scope: "core_network" as ServiceScope, evidence,
+    source: "XPR Network protocol (system contracts)",
+    reviewer: "sentinel-maintainer", reviewedAt: "2026-09-14",
+  })),
+  // ---- Metallicus-operated products (ownership per first-party Metal X product documentation) ----
+  ...([
+    ["proton.swaps", "Metal X AMM"],
+    ["lending.loan", "Metal X lending"],
+    ["loan.token", "Metal X LOAN token"],
+    ["xtokens", "Metal bridged-token contract (issues verified Metal tokens, e.g. XMT)"],
+    ["xmd.token", "Metal Dollar (XMD)"],
     ["metallicus", "Metallicus operator account"],
   ] as [string, string][]).map(([account, evidence]) => ({
     account, scope: "core_metallicus" as ServiceScope, evidence,
-    source: "XPR Network / Metal X product documentation + monitored-contract set",
+    source: "Metal X / Metallicus first-party product documentation (metalx.com / docs.metalx.com)",
     reviewer: "sentinel-maintainer", reviewedAt: "2026-09-14",
   })),
-  // ---- verified third-party ecosystem ----
+  // ---- third-party ecosystem: OBSERVED behavior only; ownership NOT independently verified ----
   ...([
-    ["swap.alcor", "Alcor DEX router — verified on-chain: emits swap.alcor::logswap and 'Swap tokenOut - Pool ID #…' settlement memos"],
-    ["alcordexmain", "Alcor DEX main account"],
-    ["xminers", "third-party arbitrage/mining router — verified on-chain: xminers::mine/step/finish multi-hop swap routing"],
+    ["swap.alcor", "Alcor DEX router — identified from observed on-chain behavior (swap.alcor::logswap, 'Swap tokenOut - Pool ID #…' memos); ownership not independently verified"],
+    ["alcordexmain", "Alcor DEX account (third-party) — ownership not independently verified"],
+    ["xminers", "observed third-party arbitrage/mining router (xminers::mine/step/finish routing); classification from on-chain behavior only — ownership NOT verified"],
   ] as [string, string][]).map(([account, evidence]) => ({
     account, scope: "ecosystem_third_party" as ServiceScope, evidence,
-    source: "direct on-chain trace observation (read-only)",
+    source: "on-chain behavior observation (read-only); NOT authoritative ownership proof",
     reviewer: "sentinel-maintainer", reviewedAt: "2026-09-14",
   })),
 ];
@@ -77,11 +91,16 @@ export class ServiceScopeRegistry {
   entryFor(account: string): ScopeEntry | undefined {
     return this.byAccount.get(account);
   }
-  /** The most core-relevant scope among several involved accounts (core > third_party > general > unknown). */
+  /** The most core-relevant scope among several involved accounts (core_* > third_party > general > unknown).
+   *  core_network and core_metallicus share the top rank (same paging priority; different ownership label). */
   mostCoreScope(accounts: Array<string | null | undefined>): ServiceScope {
-    const rank: Record<ServiceScope, number> = { core_metallicus: 3, ecosystem_third_party: 2, general_chain: 1, unknown: 0 };
+    const rank: Record<ServiceScope, number> = { core_network: 3, core_metallicus: 3, ecosystem_third_party: 2, general_chain: 1, unknown: 0 };
     let best: ServiceScope = "unknown";
     for (const a of accounts) { const s = this.scopeFor(a); if (rank[s] > rank[best]) best = s; }
     return best;
+  }
+  /** True for either core scope (both get the full immediate-paging policy). */
+  static isCore(scope: ServiceScope): boolean {
+    return scope === "core_network" || scope === "core_metallicus";
   }
 }
