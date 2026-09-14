@@ -34,6 +34,9 @@ export class ScamEngine {
   private log: Logger;
   private registry: TrustedRegistry;
   private reputation: DomainReputation;
+  /** Whether authoritative on-chain liquidity data has been loaded at least once. */
+  private liquidityLoaded = false;
+  private liquidityProvenance: { source: string; observedAt: string } | null = null;
 
   constructor(
     private cfg: Config,
@@ -48,8 +51,10 @@ export class ScamEngine {
     this.reputation = reputation ?? new DomainReputation(cfg);
   }
 
-  setLiquidityTokens(s: Set<string>) {
+  setLiquidityTokens(s: Set<string>, provenance?: { source: string; observedAt: string }) {
     this.liquidityTokens = s;
+    this.liquidityLoaded = true;
+    this.liquidityProvenance = provenance ?? { source: "unspecified", observedAt: new Date().toISOString() };
   }
 
   private tokenKey(e: NormalizedEvent): string {
@@ -88,7 +93,7 @@ export class ScamEngine {
         memoFingerprint: fp, normalizedMemoCore: memoFingerprintCore(memo), sampleMemoOriginal: memo,
         sampleMemoHash: sha256Hex(memo), domains: [], primaryDomain, defangedDomains: [],
         recipientCount: 0, transferCount: 0, totalRawAmount: "0", medianRawAmount: "0",
-        firstSeen: e.blockTime, lastSeen: e.blockTime, transfersPerMinute: 0,
+        firstSeen: e.blockTime, lastSeen: e.blockTime, transfersPerMinute: 0, rateInsufficientSample: true, liquidityEvidence: null,
         rewardPromiseUsd: null, rewardPromiseText: null,
         classification: "insufficient-evidence", severity: "INFORMATIONAL", score: 0, confidence: 0,
         scoreBreakdown: {}, reasons: [], signals: [], domainVerdict: null, domainReputation: null,
@@ -159,6 +164,14 @@ export class ScamEngine {
       c.rewardPromiseUsd >= this.cfg.scam.rewardMismatchUsd &&
       (wholeTokens <= 5n || !trusted);
 
+    // Liquidity is a RISK INDICATOR decided from authoritative on-chain market data.
+    // Never assert "no liquidity" unless that data is actually loaded — absence of a
+    // data source is not evidence of absence of a market.
+    const hasMarket = this.liquidityTokens.has(tk);
+    c.liquidityEvidence = this.liquidityLoaded
+      ? { hasMarket, source: this.liquidityProvenance?.source ?? "unspecified", observedAt: this.liquidityProvenance?.observedAt ?? new Date().toISOString() }
+      : { hasMarket: false, source: "liquidity-source-unavailable", observedAt: new Date().toISOString() };
+
     const flags: CampaignSignalFlags = {
       externalClaimUrl: c.domains.length > 0,
       recipients10in10m: uniq10m >= this.cfg.scam.windows.tenMinRecipients,
@@ -170,14 +183,15 @@ export class ScamEngine {
       walletConnectOrCredential: requestsWalletConnectOrCredentials(memo),
       trustedSymbolImpersonation: symClass.status === "COUNTERFEIT_SYMBOL",
       newUnverifiedToken: !trusted,
-      noLiquidity: !trusted && !this.liquidityTokens.has(tk),
+      // Only claim "no liquidity" when we HAVE authoritative market data and the token isn't in it.
+      noLiquidity: !trusted && this.liquidityLoaded && !hasMarket,
       unicodeConfusable: (!!c.primaryDomain && isPunycodeOrConfusable(c.primaryDomain)) || symClass.status === "COUNTERFEIT_SYMBOL" || /[^\x00-\x7f]/.test(c.symbol),
       allowlistedSender: this.cfg.scam.allowlistSenders.includes(c.sender),
       verifiedCampaign: this.cfg.scam.verifiedCampaignSenders.includes(c.sender),
     };
 
     const scored = computeCampaignScore(flags, this.cfg);
-    const cls = classifyCampaign(scored.score, flags, !trusted, this.cfg);
+    const cls = classifyCampaign(scored.score, flags, !trusted, c.recipientCount, this.cfg);
     c.score = scored.score;
     c.scoreBreakdown = scored.breakdown;
     c.reasons = scored.reasons;
@@ -188,8 +202,19 @@ export class ScamEngine {
     // median amount
     const sorted = [...c.amounts].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
     c.medianRawAmount = (sorted[Math.floor(sorted.length / 2)] ?? 0n).toString();
-    const spanMin = Math.max(1 / 60, (c.lastSeenMs - Date.parse(c.firstSeen)) / 60000);
-    c.transfersPerMinute = Number((c.transferCount / spanMin).toFixed(4));
+    // Rate requires a minimum observation count AND a meaningful elapsed window,
+    // otherwise it is reported as insufficient sample (never extrapolate N/min from
+    // a single transfer or a sub-window burst).
+    const spanMs = c.lastSeenMs - Date.parse(c.firstSeen);
+    const minTx = this.cfg.scam.rate?.minTransfers ?? 2;
+    const minSpanMs = (this.cfg.scam.rate?.minSpanSec ?? 60) * 1000;
+    if (c.transferCount >= minTx && spanMs >= minSpanMs) {
+      c.transfersPerMinute = Number((c.transferCount / (spanMs / 60000)).toFixed(4));
+      c.rateInsufficientSample = false;
+    } else {
+      c.transfersPerMinute = 0;
+      c.rateInsufficientSample = true;
+    }
 
     // clusters (>=2 campaigns sharing domain/memo)
     if (c.primaryDomain) c.clusterDomainCampaigns = [...(this.domainIndex.get(c.primaryDomain) ?? [])].filter((x) => x !== id);
@@ -251,10 +276,11 @@ export class ScamEngine {
     const shadow = this.cfg.pilot.env === "shadow" || this.cfg.pilot.alertMode === "test";
     // Production: deliver to the same production channel (Telegram) as protocol incidents.
     if (!shadow && this.cfg.alerts.telegram.botToken && this.cfg.alerts.telegram.chatId) {
-      const dom = c.primaryDomain ? c.primaryDomain.replace(/\./g, "[.]") : "-";
+      const dom = c.primaryDomain ? c.primaryDomain.replace(/\./g, "[.]") : "none";
+      const rate = c.rateInsufficientSample ? "insufficient sample" : `${c.transfersPerMinute}/min`;
       const text = `${c.severity} — Scam/phishing campaign (${c.classification}, conf ${c.confidence})\n` +
         `sender ${c.sender} token ${c.representativeQuantity}@${c.tokenContract} [${c.symbolStatus}]\n` +
-        `recipients ${c.recipientCount} rate ${c.transfersPerMinute}/min domain ${dom} (${c.domainVerdict})\n` +
+        `recipients ${c.recipientCount} rate ${rate} domain ${dom} (${c.domainVerdict ?? "none"})\n` +
         `signals: ${c.signals.join(", ")}\nDo not open the URL or connect a wallet. Receiving a token != interaction.`;
       try {
         await postJson(`https://api.telegram.org/bot${this.cfg.alerts.telegram.botToken}/sendMessage`,
@@ -285,8 +311,8 @@ export class ScamEngine {
       `Campaign recipients: ${c.recipientCount}+ (transfers ${c.transferCount})`,
       `Normalized memo fingerprint: ${c.memoFingerprint}`,
       `Claimed reward: ${c.rewardPromiseText ?? "-"}   Observed transfer: ${c.representativeQuantity}`,
-      `Domain: ${c.defangedDomains.join(", ") || "-"}   status: ${c.domainVerdict ?? "-"}`,
-      `First observed: ${c.firstSeen}   Last observed: ${c.lastSeen}   Rate: ${c.transfersPerMinute}/min`,
+      `Domain: ${c.defangedDomains.join(", ") || "none"}   status: ${c.domainVerdict ?? "none"}`,
+      `First observed: ${c.firstSeen}   Last observed: ${c.lastSeen}   Rate: ${c.rateInsufficientSample ? "insufficient sample" : c.transfersPerMinute + "/min"}`,
       `Signals: ${c.signals.map((s) => "+ " + s).join("  ")}`,
       `Kind: ${sig.kind}  Reason: ${sig.reason}`,
       "Do not visit the URL or connect a wallet. Receiving this token does NOT mean a recipient interacted with the scam.",
@@ -304,7 +330,7 @@ export class ScamEngine {
       "transactions.json": c.sampleTransactions,
       "memos.json": { originalSampleHashedBeforeSanitization: c.sampleMemoHash, originalSample: c.sampleMemoOriginal, normalizedCore: c.normalizedMemoCore, fingerprint: c.memoFingerprint },
       "domains.json": { domains: c.domains, defanged: c.defangedDomains, primary: c.primaryDomain, verdict: c.domainVerdict, reputation: c.domainReputation },
-      "classification.json": { classification: c.classification, severity: c.severity, confidence: c.confidence, score: c.score, breakdown: c.scoreBreakdown, reasons: c.reasons, signals: c.signals },
+      "classification.json": { classification: c.classification, severity: c.severity, confidence: c.confidence, score: c.score, breakdown: c.scoreBreakdown, reasons: c.reasons, signals: c.signals, rateInsufficientSample: c.rateInsufficientSample, transfersPerMinute: c.transfersPerMinute, liquidityEvidence: c.liquidityEvidence },
       "clusters.json": { domainCampaigns: c.clusterDomainCampaigns ?? [], memoCampaigns: c.clusterMemoCampaigns ?? [] },
       "wallet_warning.json": buildWalletWarning(c),
       "provenance.json": { note: "Campaign evidence. Memo hashed pre-sanitization for integrity. URLs defanged; never fetched. Recipients receiving a token does NOT imply interaction." },

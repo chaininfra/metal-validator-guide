@@ -56,47 +56,76 @@ export function computeCampaignScore(flags: CampaignSignalFlags, cfg: Config): S
   return { score, breakdown, reasons, signals };
 }
 
+/**
+ * Whether the flags carry genuine campaign/phishing evidence, as opposed to mere
+ * risk indicators. Per policy: an unverified token and/or no liquidity are risk
+ * indicators ONLY — never sufficient on their own to declare a scam/phishing
+ * campaign. Real evidence is one of: a URL/domain to a non-official site, a
+ * material reward/value mismatch, coordinated mass distribution, repeated
+ * distribution of an identical memo across recipients, symbol impersonation,
+ * unicode/confusable tricks, a known-malicious domain, or a wallet-connect /
+ * credential request.
+ */
+export function hasCampaignEvidence(flags: CampaignSignalFlags, recipientCount: number): boolean {
+  const hardPhishing =
+    flags.knownMaliciousDomain ||
+    flags.walletConnectOrCredential ||
+    flags.trustedSymbolImpersonation ||
+    flags.unicodeConfusable;
+  return (
+    hardPhishing ||
+    flags.untrustedDomain ||
+    flags.rewardMismatch ||
+    flags.recipients10in10m ||
+    flags.recipients50in1h ||
+    (flags.identicalMemo && recipientCount >= 2)
+  );
+}
+
 export function classifyCampaign(
   score: number,
   flags: CampaignSignalFlags,
   tokenUnknown: boolean,
+  recipientCount: number,
   cfg: Config,
 ): { classification: CampaignClassification; severity: CampaignSeverity; confidence: number } {
   const t = cfg.scam.thresholds;
-  let classification: CampaignClassification;
-
-  if (flags.allowlistedSender || flags.verifiedCampaign) {
-    classification = "likely-legitimate-campaign";
-  } else if (flags.knownMaliciousDomain) {
-    classification = "confirmed-malicious";
-  } else if (score >= t.high) {
-    classification = "high-confidence-phishing";
-  } else if (score >= t.suspicious) {
-    classification = "suspicious";
-  } else if (score >= t.unverified) {
-    classification = tokenUnknown ? "unverified-token" : "suspicious";
-  } else {
-    classification = "insufficient-evidence";
-  }
-
-  let severity: CampaignSeverity;
-  switch (classification) {
-    case "confirmed-malicious":
-      severity = "CRITICAL";
-      break;
-    case "high-confidence-phishing":
-      severity = "HIGH";
-      break;
-    case "suspicious":
-      severity = "HIGH";
-      break;
-    case "unverified-token":
-      severity = "MEDIUM";
-      break;
-    default:
-      severity = "INFORMATIONAL";
-  }
-
   const confidence = Math.max(0.05, Math.min(0.99, score / 125));
+
+  // Hard detections that a "known/official sender" context must NEVER bypass.
+  const hardPhishing =
+    flags.knownMaliciousDomain ||
+    flags.walletConnectOrCredential ||
+    flags.trustedSymbolImpersonation ||
+    flags.unicodeConfusable;
+
+  // Mitigations: an allowlisted / verified-legitimate sender lowers concern, but only
+  // when no hard phishing detection fired. It never suppresses impersonation, malicious
+  // domains, wallet-connect/credential requests, or confusable tricks.
+  if ((flags.allowlistedSender || flags.verifiedCampaign) && !hardPhishing) {
+    return { classification: "likely-legitimate-campaign", severity: "INFORMATIONAL", confidence };
+  }
+
+  // Risk indicators alone (unverified token / no liquidity, low score, no campaign
+  // evidence) are informational — NOT a scam/phishing campaign alert.
+  if (!flags.knownMaliciousDomain && !hasCampaignEvidence(flags, recipientCount)) {
+    const classification: CampaignClassification = tokenUnknown ? "unverified-token" : "insufficient-evidence";
+    return { classification, severity: "INFORMATIONAL", confidence };
+  }
+
+  let classification: CampaignClassification;
+  let severity: CampaignSeverity;
+  if (flags.knownMaliciousDomain) {
+    classification = "confirmed-malicious"; severity = "CRITICAL";
+  } else if (score >= t.high) {
+    classification = "high-confidence-phishing"; severity = "HIGH";
+  } else if (score >= t.suspicious) {
+    classification = "suspicious"; severity = "HIGH";
+  } else if (score >= t.unverified) {
+    classification = "suspicious"; severity = "MEDIUM";
+  } else {
+    classification = "insufficient-evidence"; severity = "INFORMATIONAL";
+  }
+
   return { classification, severity, confidence };
 }

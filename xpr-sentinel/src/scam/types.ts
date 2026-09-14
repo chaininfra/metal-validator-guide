@@ -39,6 +39,10 @@ export interface Campaign {
   firstSeen: string;
   lastSeen: string;
   transfersPerMinute: number;
+  /** True when there are too few transfers / too short a window to compute a meaningful rate. */
+  rateInsufficientSample: boolean;
+  /** How the noLiquidity indicator was decided, with source + observation time (auditable). */
+  liquidityEvidence?: { hasMarket: boolean; source: string; observedAt: string } | null;
   rewardPromiseUsd: number | null;
   rewardPromiseText: string | null;
   classification: CampaignClassification;

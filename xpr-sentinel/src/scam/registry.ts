@@ -5,6 +5,15 @@ export interface TrustedToken {
   contract: string;
   symbol: string;
   precision: number;
+  /**
+   * On-chain issuer (from get_currency_stats) recorded as part of the verified
+   * identity. On Antelope a symbol lives under a *contract* namespace, so the
+   * (contract, symbol, precision) tuple is the authoritative identity and is what
+   * matching uses — a counterfeit token sharing the symbol necessarily lives under
+   * a different contract and is therefore NOT trusted. `issuer` documents the
+   * verification and can be cross-checked by an on-chain identity probe.
+   */
+  issuer?: string;
   project: string;
 }
 

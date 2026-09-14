@@ -262,12 +262,21 @@
   "scam": {
     "enabled": true,
     "evidenceDir": "./evidence/scams",
+    "registryVersion": "2026-09-13.1",
     "trustedTokens": [
       {
         "contract": "eosio.token",
         "symbol": "XPR",
         "precision": 4,
+        "issuer": "eosio.token",
         "project": "XPR Network (native)"
+      },
+      {
+        "contract": "xtokens",
+        "symbol": "XMT",
+        "precision": 8,
+        "issuer": "xtokens",
+        "project": "Metal (XMT) — verified on-chain 2026-09-13: issuer xtokens, supply 12,975,642.21691220 / max 66,588,888 XMT; active proton.swaps markets XPRXMT + XMTUSDC"
       },
       {
         "contract": "xtokens",
@@ -355,6 +364,16 @@
       "high": 70,
       "suspicious": 40,
       "unverified": 20
+    },
+    "liquidity": {
+      "enabled": true,
+      "swapContract": "proton.swaps",
+      "refreshSec": 900,
+      "minReserveRaw": 1
+    },
+    "rate": {
+      "minTransfers": 2,
+      "minSpanSec": 60
     },
     "rewardMismatchUsd": 100,
     "campaignUpdateRecipientThresholds": [

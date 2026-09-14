@@ -110,7 +110,8 @@ const ConfigSchema = z.object({
   scam: z.object({
     enabled: z.boolean(),
     evidenceDir: z.string(),
-    trustedTokens: z.array(z.object({ contract: z.string(), symbol: z.string(), precision: z.number().int().nonnegative(), project: z.string() })),
+    registryVersion: z.string().optional(),
+    trustedTokens: z.array(z.object({ contract: z.string(), symbol: z.string(), precision: z.number().int().nonnegative(), issuer: z.string().optional(), project: z.string() })),
     allowlistDomains: z.array(z.string()),
     allowlistSenders: z.array(z.string()),
     verifiedCampaignSenders: z.array(z.string()),
@@ -143,6 +144,19 @@ const ConfigSchema = z.object({
     thresholds: z.object({ confirmed: z.number(), high: z.number(), suspicious: z.number(), unverified: z.number() }),
     rewardMismatchUsd: z.number(),
     campaignUpdateRecipientThresholds: z.array(z.number().int().positive()).optional(),
+    // On-chain liquidity/market source used to decide the `noLiquidity` risk indicator.
+    // Queried read-only from the configured RPC endpoints only (never token-supplied URLs).
+    liquidity: z.object({
+      enabled: z.boolean(),
+      swapContract: z.string(),      // AMM contract holding the pools table (Metal X: proton.swaps)
+      refreshSec: z.number().int().positive(),
+      minReserveRaw: z.number().int().nonnegative().optional(), // ignore dust pools below this raw reserve
+    }).optional(),
+    // Minimum evidence before a single/low-signal transfer may be treated as a campaign rate.
+    rate: z.object({
+      minTransfers: z.number().int().positive(),
+      minSpanSec: z.number().int().positive(),
+    }).optional(),
   }),
 });
 

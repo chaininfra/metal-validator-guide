@@ -17,6 +17,7 @@ import type { HyperionAction } from "./chain/decoder";
 import { RULE_DOCS } from "./detect/ruleDocs";
 import { ScamEngine } from "./scam/engine";
 import { buildScamApi } from "./scam/api";
+import { fetchLiquidTokens } from "./scam/liquidity";
 import { Logger, rootLogger } from "./util/logger";
 import type { NormalizedEvent } from "./types/events";
 
@@ -53,6 +54,28 @@ async function main() {
   const endpoints = new EndpointManager(cfg);
   await endpoints.checkAll();
   await store.setEndpointHealth(endpoints.snapshot());
+
+  // ---- Authoritative on-chain liquidity/market data for the `noLiquidity` indicator ----
+  // Read-only pool scan of the AMM contract via a healthy RPC endpoint. Until this loads,
+  // the engine will NOT assert "no liquidity" (absence of data is not evidence of absence).
+  if (cfg.scam.liquidity?.enabled) {
+    const liq = cfg.scam.liquidity;
+    const refreshLiquidity = async () => {
+      const ep = endpoints.pick();
+      if (!ep) return;
+      try {
+        const snap = await fetchLiquidTokens(ep.url, liq.swapContract, BigInt(liq.minReserveRaw ?? 1));
+        scam.setLiquidityTokens(snap.tokens, { source: snap.source, observedAt: snap.observedAt });
+        metrics.setGauge("xpr_sentinel_scam_liquid_tokens", snap.tokens.size);
+        log.info("liquidity snapshot loaded", { tokens: snap.tokens.size, activePools: snap.activePoolCount, source: snap.source });
+      } catch (e) {
+        log.warn("liquidity refresh failed; noLiquidity stays unset until data loads", { error: String(e) });
+      }
+    };
+    await refreshLiquidity();
+    const timer = setInterval(() => void refreshLiquidity(), liq.refreshSec * 1000);
+    timer.unref?.();
+  }
 
   const scamProcessor = async (event: NormalizedEvent) => {
     const sigs = await scam.ingest(event);
