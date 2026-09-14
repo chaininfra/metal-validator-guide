@@ -14,6 +14,15 @@ import {
   decideDelivery, INVARIANT_RULE_IDS, GOVERNANCE_RULE_IDS,
   type ProtocolRoutingInput, type ScamRoutingInput,
 } from "../alert/routing";
+import type { ServiceScopeRegistry, ServiceScope } from "../alert/scope";
+
+/** Scope + fund-flow context supplied by the gateway so routing can separate operational
+ *  responsibility (scope) from technical severity, and escalate cross-scope exploit flows. */
+export interface RoutingContext {
+  scope: ServiceScopeRegistry;
+  /** true if the account belongs to a flagged high-confidence exploit cluster (e.g. nobreed). */
+  isFlaggedCluster: (account: string | null | undefined) => boolean;
+}
 
 /** Ruleset + policy version stamped onto every detection (all rules share the ruleset version). */
 export const RULESET_VERSION = "2026-09-14.1";
@@ -35,13 +44,16 @@ export interface DetectionDraft {
 }
 
 /** Build a protocol detection record + routing decision from an emitted AlertSignal. */
-export function protocolDraft(signal: AlertSignal, _cfg: Config): DetectionDraft {
+export function protocolDraft(signal: AlertSignal, _cfg: Config, ctx?: RoutingContext): DetectionDraft {
   const inc = signal.incident;
   const trig = signal.triggerEvent;
   const ruleIds = [...inc.ruleIds].sort();
   const hasInvariant = ruleIds.some((r) => INVARIANT_RULE_IDS.has(r));
   const isGovSecurity = ruleIds.some((r) => GOVERNANCE_RULE_IDS.has(r));
   const independentSignalCount = Object.keys(inc.scoreBreakdown).length || ruleIds.length;
+
+  const scope: ServiceScope | undefined = ctx?.scope.mostCoreScope([inc.account, inc.protocol, trig?.from, trig?.to]);
+  const crossScope = !!ctx && [inc.account, trig?.from, trig?.to].some((a) => ctx.isFlaggedCluster(a));
 
   const routingInput: ProtocolRoutingInput = {
     category: "protocol",
@@ -50,6 +62,10 @@ export function protocolDraft(signal: AlertSignal, _cfg: Config): DetectionDraft
     isAccountOrGovernanceSecurity: isGovSecurity,
     independentSignalCount,
     actionable: hasInvariant || isGovSecurity,
+    scope,
+    crossScopeEscalation: crossScope,
+    // invariant/governance on core infra is a systemic concern
+    systemicImpact: (hasInvariant || isGovSecurity) && scope === "core_metallicus",
   };
   const decision = decideDelivery(routingInput);
 
@@ -88,7 +104,7 @@ export function protocolDraft(signal: AlertSignal, _cfg: Config): DetectionDraft
     eventCount: inc.hits.length,
     dedupOf: null,
     supersedes: null,
-    evidence: { hits: inc.hits, scoreBreakdown: inc.scoreBreakdown, keyEvents: inc.keyEvents, reason: signal.reason },
+    evidence: { hits: inc.hits, scoreBreakdown: inc.scoreBreakdown, keyEvents: inc.keyEvents, reason: signal.reason, serviceScope: scope ?? "core_metallicus", crossScopeEscalation: crossScope },
     sourceEvent: trig ?? { firstTrxId: inc.firstTrxId, firstBlockNum: inc.firstBlockNum },
     attribution: (trig?.attribution as Record<string, unknown> | undefined) ?? null,
   };
@@ -110,7 +126,7 @@ function meaningfulRecipientThreshold(cfg: Config): number {
 }
 
 /** Build a scam detection record + routing decision from a campaign at a given signal kind. */
-export function scamDraft(c: Campaign, kind: string, cfg: Config): DetectionDraft {
+export function scamDraft(c: Campaign, kind: string, cfg: Config, ctx?: RoutingContext): DetectionDraft {
   const sigset = [...c.signals].sort();
   const impersonation = c.symbolStatus === "COUNTERFEIT_SYMBOL" || c.symbolStatus === "LOOKALIKE_SYMBOL"
     || sigset.some((s) => /impersonat|confusable/i.test(s));
@@ -120,6 +136,10 @@ export function scamDraft(c: Campaign, kind: string, cfg: Config): DetectionDraf
   const materialValueMismatch = sigset.some((s) => /reward.*exceed|value mismatch/i.test(s));
   const knownMaliciousDomain = c.domainVerdict === "known-malicious";
   const recipientThresholdMet = c.recipientCount >= meaningfulRecipientThreshold(cfg);
+
+  const recipients = c.sampleTransactions.map((t) => t.recipient);
+  const scope: ServiceScope | undefined = ctx?.scope.mostCoreScope([c.tokenContract, c.sender, ...recipients]);
+  const crossScope = !!ctx && [c.sender, ...recipients].some((a) => ctx.isFlaggedCluster(a));
 
   const routingInput: ScamRoutingInput = {
     category: "scam",
@@ -132,6 +152,8 @@ export function scamDraft(c: Campaign, kind: string, cfg: Config): DetectionDraf
     recipientThresholdMet,
     materialValueMismatch,
     independentSignalCount: sigset.length,
+    scope,
+    crossScopeEscalation: crossScope,
   };
   const decision = decideDelivery(routingInput);
 
@@ -175,6 +197,7 @@ export function scamDraft(c: Campaign, kind: string, cfg: Config): DetectionDraf
       defangedDomains: c.defangedDomains, rewardPromiseUsd: c.rewardPromiseUsd, scoreBreakdown: c.scoreBreakdown,
       rateInsufficientSample: c.rateInsufficientSample, transfersPerMinute: c.transfersPerMinute,
       liquidityEvidence: c.liquidityEvidence, sampleTransactions: c.sampleTransactions,
+      serviceScope: scope ?? "unknown", crossScopeEscalation: crossScope,
     },
     sourceEvent: { representativeQuantity: c.representativeQuantity, sampleMemoHash: c.sampleMemoHash, firstSeen: c.firstSeen, lastSeen: c.lastSeen },
     attribution: (c.initiatorAttribution as Record<string, unknown> | undefined) ?? null,

@@ -1,4 +1,5 @@
 import { sha256Hex } from "../util/hash";
+import psl from "psl";
 
 /** Remove zero-width / invisible characters and normalize to NFKC. */
 export function normalizeUnicode(s: string): string {
@@ -23,13 +24,38 @@ export interface ExtractedUrl {
   hadScheme: boolean;
 }
 
-const COMMON_TLDS = new Set([
-  "com","net","org","io","co","xyz","app","info","biz","dev","me","gg","fi","ru","cn","top","live","link","click","site","online","vip","pro","finance","fund","cash","gift","claim","wallet","page","of",
-]);
+/** Strict IPv4: exactly four octets 0-255 (rejects decimals like 10.50 and versions like 2.14.0). */
+function isValidIPv4(h: string): boolean {
+  const parts = h.split(".");
+  if (parts.length !== 4) return false;
+  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255 && (p === "0" || !/^0/.test(p)));
+}
+/** Syntactic IPv6 (bracketed or bare). Conservative — requires ≥2 colons and only hex/colon. */
+function isValidIPv6(h: string): boolean {
+  const s = h.replace(/^\[|\]$/g, "");
+  if ((s.match(/:/g) ?? []).length < 2) return false;
+  return /^[0-9a-f:]+$/i.test(s) && /^([0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}$/i.test(s);
+}
+/**
+ * A host is a valid URL/domain candidate ONLY if it is a syntactically valid IP OR a
+ * registrable domain with a LISTED public suffix (Mozilla PSL). This rejects decimals
+ * ("0.0000", "10.50"), token quantities, version numbers, malformed numeric IP-like strings,
+ * and bare account names — none of which have a listed public suffix.
+ */
+export function isValidHostCandidate(h: string): boolean {
+  const host = h.toLowerCase().replace(/\.+$/, "");
+  if (!host) return false;
+  if (isValidIPv4(host) || isValidIPv6(host)) return true;
+  if (!host.includes(".")) return false;
+  return psl.isValid(host); // PSL: requires a real, listed public suffix (alphabetic, not arbitrary)
+}
 
 /**
  * Extract URLs and bare domains from an arbitrary memo. Never fetches anything.
- * Handles schemeless domains (e.g. "qrcodedynamic.com/qckoomb/") and emoji noise.
+ * ONLY semantically appropriate free text should be passed in (transfer memos / declared text
+ * fields) — never serialized quantities, assets, numeric or bookkeeping fields. Every candidate
+ * is validated against the Public Suffix List (or valid-IP), so decimals/quantities/versions
+ * embedded in a memo (e.g. an Alcor "swapexactin#...#0.0000 RC@..." instruction) are NOT domains.
  */
 export function extractUrls(memo: string): ExtractedUrl[] {
   const norm = normalizeUnicode(memo);
@@ -43,21 +69,23 @@ export function extractUrls(memo: string): ExtractedUrl[] {
     pushUrl(m[0], true, out, seen);
   }
 
-  // 2) schemeless hosts with a path/label structure, tolerant of "[.]" defang
+  // 2) explicit www. hosts
+  const wwwRe = /\bwww(?:\s?\[?\.\]?\s?)[^\s"'<>]+/gi;
+  while ((m = wwwRe.exec(norm)) !== null) {
+    pushUrl(m[0], false, out, seen);
+  }
+
+  // 3) schemeless dotted hosts (tolerant of "[.]" defang), each validated via PSL/IP below
   const hostRe = /\b((?:xn--)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\s?\[?\.\]?\s?(?:xn--)?[a-z0-9-]+)+)(\/[^\s"'<>]*)?/gi;
   while ((m = hostRe.exec(norm)) !== null) {
     const hostRaw = (m[1] as string).replace(/\s?\[?\.\]?\s?/g, ".").replace(/\.+$/, "");
-    const tld = hostRaw.split(".").pop()!.toLowerCase();
-    const labels = hostRaw.split(".");
-    if (labels.length < 2) continue;
-    if (!COMMON_TLDS.has(tld) && tld.length < 2) continue;
     pushUrl(hostRaw + (m[2] ?? ""), false, out, seen);
   }
   return out;
 }
 
 function pushUrl(raw: string, hadScheme: boolean, out: ExtractedUrl[], seen: Set<string>) {
-  const cleaned = raw.replace(/h[xX]{2}p/gi, "http").replace(/\[\.\]/g, ".").replace(/\[:\]/g, ":");
+  const cleaned = raw.replace(/h[xX]{2}p/gi, "http").replace(/\[\.\]/g, ".").replace(/\[:\]/g, ":").replace(/\s+/g, "");
   let host = cleaned.replace(/^https?:\/\//i, "");
   let path = "";
   const slash = host.indexOf("/");
@@ -67,7 +95,9 @@ function pushUrl(raw: string, hadScheme: boolean, out: ExtractedUrl[], seen: Set
   }
   host = host.replace(/[.,;:]+$/, "").toLowerCase();
   path = path.replace(/[).,;:]+$/, "");
-  if (!host || !host.includes(".")) return;
+  // STRICT: only accept a syntactically valid IP or a registrable domain with a listed
+  // public suffix. Everything else (decimals, quantities, versions, account names) is rejected.
+  if (!isValidHostCandidate(host)) return;
   const key = host + path;
   if (seen.has(key)) return;
   seen.add(key);

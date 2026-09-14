@@ -348,11 +348,11 @@
       "dayRecipients": 250
     },
     "weights": {
-      "externalClaimUrl": 25,
+      "externalClaimUrl": 35,
       "recipients10in10m": 25,
       "recipients50in1h": 30,
       "identicalMemo": 20,
-      "rewardMismatch": 30,
+      "rewardMismatch": 35,
       "untrustedDomain": 20,
       "knownMaliciousDomain": 100,
       "walletConnectOrCredential": 50,

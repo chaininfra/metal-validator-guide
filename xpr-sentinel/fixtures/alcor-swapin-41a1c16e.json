@@ -1,0 +1,333 @@
+{
+  "note": "Recovered read-only (Hyperion protonuk). Alcor multi-hop arbitrage via xminers::mine (root auth ammk@active). Target ord 6: ammu->swap.alcor 0.7443 XPR, an INLINE swap-input; memo 'swapexactin#4652#ammu#0.0000 RC@coinroyale25#0' \u2014 the '0.0000' is a min-received decimal, NOT a domain. swap.alcor is the Alcor router. Initiator=ammk@active (root); NOT a direct ammu transfer.",
+  "trxId": "41a1c16ee4f941b959fc84679001e8b121f474a1f18f282f95037e16826567e3",
+  "blockNum": 403343579,
+  "blockId": "180a88dbab2576923b867c0a0547b0141c09866c75f2540e01dc53d151cd1137",
+  "timestamp": "2026-09-14T04:58:48.500",
+  "targetActionOrdinal": 6,
+  "targetTransfer": {
+    "from": "ammu",
+    "to": "swap.alcor",
+    "quantity": "0.7443 XPR",
+    "contract": "eosio.token",
+    "memo": "swapexactin#4652#ammu#0.0000 RC@coinroyale25#0"
+  },
+  "trace": [
+    {
+      "actionOrdinal": 1,
+      "creatorActionOrdinal": 0,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "mine",
+      "authorization": [
+        {
+          "actor": "ammk",
+          "permission": "active"
+        },
+        {
+          "actor": "ammk",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 2,
+      "creatorActionOrdinal": 1,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammk",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 3,
+      "creatorActionOrdinal": 1,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "step",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 6,
+      "creatorActionOrdinal": 3,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 7,
+      "creatorActionOrdinal": 3,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "step",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 9,
+      "creatorActionOrdinal": 6,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 10,
+      "creatorActionOrdinal": 9,
+      "receiver": "coinroyale25",
+      "account": "coinroyale25",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 11,
+      "creatorActionOrdinal": 9,
+      "receiver": "swap.alcor",
+      "account": "swap.alcor",
+      "name": "logswap",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 14,
+      "creatorActionOrdinal": 7,
+      "receiver": "coinroyale25",
+      "account": "coinroyale25",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 15,
+      "creatorActionOrdinal": 7,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "step",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 17,
+      "creatorActionOrdinal": 14,
+      "receiver": "coinroyale25",
+      "account": "coinroyale25",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 18,
+      "creatorActionOrdinal": 17,
+      "receiver": "tokencreate",
+      "account": "tokencreate",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 19,
+      "creatorActionOrdinal": 17,
+      "receiver": "swap.alcor",
+      "account": "swap.alcor",
+      "name": "logswap",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 22,
+      "creatorActionOrdinal": 15,
+      "receiver": "tokencreate",
+      "account": "tokencreate",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 23,
+      "creatorActionOrdinal": 15,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "step",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 25,
+      "creatorActionOrdinal": 22,
+      "receiver": "tokencreate",
+      "account": "tokencreate",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 26,
+      "creatorActionOrdinal": 25,
+      "receiver": "xprpussydao",
+      "account": "xprpussydao",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 27,
+      "creatorActionOrdinal": 25,
+      "receiver": "swap.alcor",
+      "account": "swap.alcor",
+      "name": "logswap",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 30,
+      "creatorActionOrdinal": 23,
+      "receiver": "xprpussydao",
+      "account": "xprpussydao",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 31,
+      "creatorActionOrdinal": 23,
+      "receiver": "xminers",
+      "account": "xminers",
+      "name": "finish",
+      "authorization": [
+        {
+          "actor": "xminers",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 33,
+      "creatorActionOrdinal": 30,
+      "receiver": "xprpussydao",
+      "account": "xprpussydao",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 34,
+      "creatorActionOrdinal": 33,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 35,
+      "creatorActionOrdinal": 33,
+      "receiver": "swap.alcor",
+      "account": "swap.alcor",
+      "name": "logswap",
+      "authorization": [
+        {
+          "actor": "swap.alcor",
+          "permission": "active"
+        }
+      ]
+    },
+    {
+      "actionOrdinal": 38,
+      "creatorActionOrdinal": 31,
+      "receiver": "eosio.token",
+      "account": "eosio.token",
+      "name": "transfer",
+      "authorization": [
+        {
+          "actor": "ammu",
+          "permission": "active"
+        }
+      ]
+    }
+  ]
+}

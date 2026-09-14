@@ -23,6 +23,7 @@ import { fetchLiquidTokensMulti } from "./scam/liquidity";
 import { NotificationGateway } from "./alert/gateway";
 import { postJson } from "./alert/sinks/webhook";
 import { formatTelegramAlert } from "./alert/format";
+import { ServiceScopeRegistry } from "./alert/scope";
 import type { Campaign } from "./scam/types";
 import { Logger, rootLogger } from "./util/logger";
 import type { NormalizedEvent } from "./types/events";
@@ -119,8 +120,14 @@ async function main() {
       { chat_id: cfg.alerts.telegram.chatId, text }, cfg.alerts.retry);
     return true;
   };
+  // Service-scope registry (versioned) + fund-flow cluster predicate. Scope separates operational
+  // responsibility from technical severity; cross-scope escalation pages when third-party activity
+  // (e.g. Alcor) is downstream of a flagged high-confidence exploit cluster (e.g. nobreed).
+  const scopeRegistry = new ServiceScopeRegistry();
+  log.info("service-scope registry loaded", { version: scopeRegistry.version });
   const gateway = new NotificationGateway({
     cfg, store, metrics, logger: log,
+    routingContext: { scope: scopeRegistry, isFlaggedCluster: (a) => !!a && state.flaggedAccounts.has(a) },
     deliverProtocol: async (signal, allowNetwork) => (await router.deliver(signal, { allowNetwork })).deliveredNetwork,
     deliverScam: deliverScamTelegram,
     enrichAttribution: async (detectionId) => {

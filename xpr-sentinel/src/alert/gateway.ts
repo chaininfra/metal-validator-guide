@@ -17,7 +17,7 @@ import type { Metrics } from "../api/metrics";
 import type { AlertSignal } from "../detect/engine";
 import type { Campaign } from "../scam/types";
 import { Logger } from "../util/logger";
-import { protocolDraft, scamDraft, type DetectionDraft } from "../detect/records";
+import { protocolDraft, scamDraft, type DetectionDraft, type RoutingContext } from "../detect/records";
 
 export interface GatewayResult {
   detectionId: string;
@@ -39,6 +39,8 @@ export interface GatewayDeps {
   deliverScam?: (c: Campaign) => Promise<boolean>;
   /** Best-effort attribution enrichment for a newly-persisted detection (no re-notification). */
   enrichAttribution?: (detectionId: string) => Promise<void>;
+  /** Service-scope + fund-flow context: separates operational responsibility from severity. */
+  routingContext?: RoutingContext;
 }
 
 const TELEGRAM_CHANNEL = "telegram";
@@ -57,14 +59,14 @@ export class NotificationGateway {
   }
 
   async handleProtocol(signal: AlertSignal): Promise<GatewayResult> {
-    const draft = protocolDraft(signal, this.d.cfg);
+    const draft = protocolDraft(signal, this.d.cfg, this.d.routingContext);
     return this.finalize(draft, "protocol", (allowNetwork) =>
       this.d.deliverProtocol ? this.d.deliverProtocol(signal, allowNetwork) : Promise.resolve(false),
     );
   }
 
   async handleScam(c: Campaign, kind: string): Promise<GatewayResult> {
-    const draft = scamDraft(c, kind, this.d.cfg);
+    const draft = scamDraft(c, kind, this.d.cfg, this.d.routingContext);
     return this.finalize(draft, "scam", (allowNetwork) =>
       allowNetwork && this.d.deliverScam ? this.d.deliverScam(c) : Promise.resolve(false),
     );

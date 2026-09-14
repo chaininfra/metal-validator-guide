@@ -39,13 +39,28 @@ export function computeCampaignScore(flags: CampaignSignalFlags, cfg: Config): S
     reasons.push(reason);
     if (val > 0) signals.push(reason);
   };
-  add(flags.externalClaimUrl, "externalClaimUrl", "External claim URL");
+  // Domain-derived signals ("URL present", "untrusted domain", "malicious domain") all stem
+  // from ONE underlying URL artifact — they are correlated, not independent. Contribute the
+  // STRONGEST applicable weight ONCE (deduplicated by artifact) rather than stacking three.
+  const domainGroup: Array<[boolean, keyof typeof w, string]> = [
+    [flags.knownMaliciousDomain, "knownMaliciousDomain", "Known-malicious domain (reputation)"],
+    [flags.externalClaimUrl, "externalClaimUrl", "External claim URL"],
+    [flags.untrustedDomain, "untrustedDomain", "Untrusted domain"],
+  ];
+  const firedDomain = domainGroup.filter(([on]) => on);
+  if (firedDomain.length) {
+    let best = firedDomain[0]!;
+    for (const d of firedDomain) if (((w as Record<string, number>)[d[1]] ?? 0) > ((w as Record<string, number>)[best[1]] ?? 0)) best = d;
+    const val = (w as Record<string, number>)[best[1]] as number;
+    breakdown[best[1]] = val;
+    score += val;
+    reasons.push(best[2]);
+    if (val > 0) signals.push(best[2]);
+  }
   add(flags.recipients10in10m, "recipients10in10m", "10+ unique recipients in 10 minutes");
   add(flags.recipients50in1h, "recipients50in1h", "50+ unique recipients in one hour");
   add(flags.identicalMemo, "identicalMemo", "Identical/near-identical memo");
   add(flags.rewardMismatch, "rewardMismatch", "Reward grossly exceeds transfer value");
-  add(flags.untrustedDomain, "untrustedDomain", "Untrusted domain");
-  add(flags.knownMaliciousDomain, "knownMaliciousDomain", "Known-malicious domain (reputation)");
   add(flags.walletConnectOrCredential, "walletConnectOrCredential", "Wallet-connect or credential request");
   add(flags.trustedSymbolImpersonation, "trustedSymbolImpersonation", "Trusted-symbol impersonation");
   add(flags.newUnverifiedToken, "newUnverifiedToken", "New/unverified token contract");

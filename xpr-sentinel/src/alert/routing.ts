@@ -10,7 +10,9 @@
  * so suppressions/downgrades are observable, reversible and testable.
  */
 
-export const ROUTING_POLICY_VERSION = "2026-09-14.1";
+export const ROUTING_POLICY_VERSION = "2026-09-14.2";
+
+import type { ServiceScope } from "./scope";
 
 export interface RoutingResult {
   deliverNow: boolean;
@@ -18,7 +20,18 @@ export interface RoutingResult {
   policyVersion: string;
 }
 
-export interface ProtocolRoutingInput {
+/** Scope + cross-scope context: separates operational responsibility from technical severity. */
+export interface ScopeContext {
+  scope?: ServiceScope;
+  /** downstream of a core exploit cluster, threatens core contracts, or is a linked suspicious flow. */
+  crossScopeEscalation?: boolean;
+  /** network-wide / systemic invariant, consensus, governance or shared-infrastructure impact. */
+  systemicImpact?: boolean;
+  /** abnormal flow crossing a separately configured material-impact threshold. */
+  materialImpact?: boolean;
+}
+
+export interface ProtocolRoutingInput extends ScopeContext {
   category: "protocol";
   severity: string;
   /** hard protocol invariant fired (accounting divergence, pool drain, negative/non-positive, probe-to-drain, withdraw-without-deposit). */
@@ -31,7 +44,7 @@ export interface ProtocolRoutingInput {
   actionable: boolean;
 }
 
-export interface ScamRoutingInput {
+export interface ScamRoutingInput extends ScopeContext {
   category: "scam";
   severity: string;
   knownMaliciousDomain: boolean;
@@ -46,7 +59,43 @@ export interface ScamRoutingInput {
 
 export type RoutingInput = ProtocolRoutingInput | ScamRoutingInput;
 
+/** A genuine phishing/counterfeit campaign that targets users — pages even for a third-party token. */
+function scamGenuinePhishing(i: ScamRoutingInput): boolean {
+  return i.knownMaliciousDomain || i.impersonation || i.credentialOrWalletRequest || i.deceptiveUrl || i.materialValueMismatch;
+}
+
+/**
+ * Scope-aware delivery decision. Technical severity + evidence produce a BASE decision; the
+ * service scope then decides whether the Metallicus-focused channel is actually paged.
+ */
 export function decideDelivery(input: RoutingInput): RoutingResult {
+  const v = ROUTING_POLICY_VERSION;
+  const R = (deliverNow: boolean, reasonCode: string): RoutingResult => ({ deliverNow, reasonCode, policyVersion: v });
+
+  // Cross-scope / core-threat ALWAYS pages, regardless of where the activity originates
+  // (e.g. stolen funds from a core exploit routed through a third-party DEX).
+  if (input.crossScopeEscalation) return R(true, "cross_scope_core_impact");
+
+  const base = baseDecision(input);
+  // Absent scope means "not classified as third-party" → apply the full core policy (monitored
+  // protocol contracts are all core; only explicitly third-party/general scope is down-routed).
+  const scope: ServiceScope = input.scope ?? "core_metallicus";
+
+  if (scope === "core_metallicus") return base; // full protocol/scam policy for core infra
+
+  if (!base.deliverNow) return base; // already persist-only under the base policy
+
+  // The base policy wanted to page, but this is NOT core infra. Only page when it is
+  // core-relevant: systemic/material impact, or (for scam) a genuine user-targeted phishing
+  // campaign. Otherwise persist for analysis/digest without paging the core channel.
+  const coreRelevant = input.systemicImpact || input.materialImpact ||
+    (input.category === "scam" && scamGenuinePhishing(input));
+  if (coreRelevant) return R(true, `${base.reasonCode}+scope_${scope}`);
+  return R(false, scope === "ecosystem_third_party" ? "third_party_non_core_activity" : "non_core_non_systemic");
+}
+
+/** Evidence + severity base decision (scope-independent). */
+function baseDecision(input: RoutingInput): RoutingResult {
   const v = ROUTING_POLICY_VERSION;
   const R = (deliverNow: boolean, reasonCode: string): RoutingResult => ({ deliverNow, reasonCode, policyVersion: v });
 
