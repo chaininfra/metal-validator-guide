@@ -1,4 +1,4 @@
-import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery, EnrichmentRecord } from "./types";
+import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery, EnrichmentRecord, NotificationTestRecord } from "./types";
 import type { Incident } from "../types/incidents";
 
 /** In-memory store for tests, replay, and lightweight local runs. */
@@ -11,6 +11,7 @@ export class MemoryStore implements Store {
   private notifications = new Map<string, NotificationRecord>();
   private labels: AnalystLabel[] = [];
   private enrichments: EnrichmentRecord[] = [];
+  private notificationTests = new Map<string, NotificationTestRecord>();
 
   async init(): Promise<void> {
     /* no-op */
@@ -114,6 +115,13 @@ export class MemoryStore implements Store {
   }
   async listEnrichments(detectionId: string): Promise<EnrichmentRecord[]> {
     return this.enrichments.filter((e) => e.detectionId === detectionId).map(structuredCloneSafe);
+  }
+
+  async recordNotificationTest(r: NotificationTestRecord): Promise<void> {
+    if (!this.notificationTests.has(r.testId)) this.notificationTests.set(r.testId, structuredCloneSafe(r));
+  }
+  async listNotificationTests(limit: number): Promise<NotificationTestRecord[]> {
+    return [...this.notificationTests.values()].sort((a, b) => (a.generatedAt < b.generatedAt ? 1 : -1)).slice(0, limit).map(structuredCloneSafe);
   }
 }
 

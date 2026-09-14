@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery, EnrichmentRecord } from "./types";
+import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery, EnrichmentRecord, NotificationTestRecord } from "./types";
 import type { Incident } from "../types/incidents";
 
 /**
@@ -23,6 +23,9 @@ export class PostgresStore implements Store {
     });
     await this.pool.query("SELECT attribution FROM detections LIMIT 1").catch(() => {
       throw new Error("PostgresStore: attribution schema missing. Run migrations (npm run migrate) to apply 003_attribution.sql.");
+    });
+    await this.pool.query("SELECT 1 FROM notification_tests LIMIT 1").catch(() => {
+      throw new Error("PostgresStore: notification_tests schema missing. Run migrations (npm run migrate) to apply 004_notification_tests.sql.");
     });
   }
   async close(): Promise<void> {
@@ -222,6 +225,21 @@ export class PostgresStore implements Store {
   async listEnrichments(detectionId: string): Promise<EnrichmentRecord[]> {
     const res = await this.pool.query("SELECT * FROM detection_enrichments WHERE detection_id=$1 ORDER BY created_at ASC", [detectionId]);
     return res.rows.map((r) => ({ detectionId: r.detection_id, source: r.source, kind: r.kind, data: r.data ?? {} }));
+  }
+
+  async recordNotificationTest(r: NotificationTestRecord): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO notification_tests(id, environment, generated_at, channels, delivery_result, detail)
+       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,
+      [r.testId, r.environment, r.generatedAt, r.channels, r.deliveryResult, r.detail ?? null],
+    );
+  }
+  async listNotificationTests(limit: number): Promise<NotificationTestRecord[]> {
+    const res = await this.pool.query("SELECT * FROM notification_tests ORDER BY generated_at DESC LIMIT $1", [Math.min(limit, 500)]);
+    return res.rows.map((r) => ({
+      testId: r.id, environment: r.environment, generatedAt: new Date(r.generated_at).toISOString(),
+      channels: r.channels ?? [], deliveryResult: r.delivery_result, detail: r.detail ?? undefined,
+    }));
   }
 }
 

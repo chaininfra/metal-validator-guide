@@ -82,3 +82,28 @@ export function formatTelegramAlert(f: AlertFields): string {
 
   return lines.join("\n");
 }
+
+export interface SyntheticTestFields {
+  testId: string;
+  environment: string;
+  generatedAtUtc: string;
+  channels: string[];
+}
+
+/**
+ * Format a SYNTHETIC connectivity-test notification. It is deliberately impossible to mistake
+ * for a real incident: prominent test banner; NO severity, NO status, NO contract, NO block,
+ * NO initiator/transaction attribution. Only the test metadata + an explicit no-response line.
+ */
+export function formatSyntheticTest(f: SyntheticTestFields): string {
+  return [
+    "🧪 SENTINEL TEST — NO BLOCKCHAIN ACTIVITY",
+    "",
+    `Environment: ${f.environment || "unknown"}`,
+    `Test ID: ${f.testId}`,
+    `Generated (UTC): ${f.generatedAtUtc}`,
+    `Channels tested: ${f.channels.join(", ") || "none"}`,
+    "",
+    "No transaction was observed and no response is required.",
+  ].join("\n");
+}

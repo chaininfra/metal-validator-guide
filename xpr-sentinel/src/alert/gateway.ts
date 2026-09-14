@@ -18,6 +18,7 @@ import type { AlertSignal } from "../detect/engine";
 import type { Campaign } from "../scam/types";
 import { Logger } from "../util/logger";
 import { protocolDraft, scamDraft, type DetectionDraft, type RoutingContext } from "../detect/records";
+import { formatSyntheticTest } from "./format";
 
 export interface GatewayResult {
   detectionId: string;
@@ -41,6 +42,8 @@ export interface GatewayDeps {
   enrichAttribution?: (detectionId: string) => Promise<void>;
   /** Service-scope + fund-flow context: separates operational responsibility from severity. */
   routingContext?: RoutingContext;
+  /** Deliver a SYNTHETIC connectivity-test message (real Telegram sink). Returns success. */
+  deliverSyntheticTest?: (msg: string) => Promise<boolean>;
 }
 
 const TELEGRAM_CHANNEL = "telegram";
@@ -63,6 +66,48 @@ export class NotificationGateway {
     return this.finalize(draft, "protocol", (allowNetwork) =>
       this.d.deliverProtocol ? this.d.deliverProtocol(signal, allowNetwork) : Promise.resolve(false),
     );
+  }
+
+  /**
+   * SYNTHETIC connectivity test. Exercises the real Telegram sink + persists a
+   * notification-TEST audit record — but is NOT a detection: it never creates a detection
+   * row, never enters correlation, never affects severity metrics, never writes evidence,
+   * never has a lifecycle, and never uses a real account/contract identity. Its id is
+   * namespaced ('synthtest-…') and cannot collide with detection ids ('det:…').
+   */
+  async handleSyntheticTest(input: { testId: string; environment: string; channels: string[] }): Promise<{ testId: string; delivered: boolean; deliveryResult: string; message: string; channels: string[] }> {
+    if (!input.testId.startsWith("synthtest-")) throw new Error("synthetic test id must be namespaced 'synthtest-…'");
+    const generatedAt = new Date().toISOString();
+    const message = formatSyntheticTest({ testId: input.testId, environment: input.environment, generatedAtUtc: generatedAt, channels: input.channels });
+
+    const shadow = this.shadow();
+    const killed = this.killed();
+    let delivered = false;
+    let deliveryResult: string;
+    if (shadow) {
+      deliveryResult = "shadow_local_only";
+    } else if (killed) {
+      deliveryResult = "suppressed_kill_switch";
+    } else if (!this.d.deliverSyntheticTest) {
+      deliveryResult = "no_channel_configured";
+    } else {
+      try {
+        delivered = await this.d.deliverSyntheticTest(message);
+        deliveryResult = delivered ? "delivered" : "failed";
+      } catch (e) {
+        deliveryResult = "failed";
+        this.log.warn("synthetic test delivery failed", { testId: input.testId, error: String(e) });
+      }
+    }
+    // Persist as a notification-TEST audit record (separate table; never a detection).
+    await this.d.store.recordNotificationTest({
+      testId: input.testId, environment: input.environment, generatedAt,
+      channels: input.channels, deliveryResult,
+      detail: "synthetic connectivity test — no blockchain activity; not a detection",
+    });
+    // Dedicated metric only — never touches alert/detection/severity counters.
+    this.d.metrics.inc("xpr_sentinel_notification_tests_total", { result: deliveryResult });
+    return { testId: input.testId, delivered, deliveryResult, message, channels: input.channels };
   }
 
   async handleScam(c: Campaign, kind: string): Promise<GatewayResult> {

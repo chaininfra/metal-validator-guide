@@ -50,6 +50,20 @@ export interface EnrichmentRecord {
   data: Record<string, unknown>;
 }
 
+/**
+ * Synthetic notification-test audit record. Deliberately NOT a detection: it never carries a
+ * severity/status/contract/block/attribution, never enters correlation, and is stored apart
+ * from `detections`. Its id is namespaced ('synthtest-…'), disjoint from detection ids.
+ */
+export interface NotificationTestRecord {
+  testId: string;
+  environment: string;
+  generatedAt: string;
+  channels: string[];
+  deliveryResult: string;
+  detail?: string;
+}
+
 export interface NotificationRecord {
   detectionId: string;
   channel: string;
@@ -144,6 +158,10 @@ export interface Store {
   // append-only attribution enrichment (never mutates the immutable detection)
   addEnrichment(e: EnrichmentRecord): Promise<void>;
   listEnrichments(detectionId: string): Promise<EnrichmentRecord[]>;
+
+  // synthetic notification-test audit (separate from detections; never correlated)
+  recordNotificationTest(r: NotificationTestRecord): Promise<void>;
+  listNotificationTests(limit: number): Promise<NotificationTestRecord[]>;
 
   // endpoint health snapshot (for API)
   setEndpointHealth(records: EndpointHealthRecord[]): Promise<void>;
