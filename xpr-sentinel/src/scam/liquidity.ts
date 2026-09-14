@@ -78,3 +78,42 @@ export async function fetchLiquidTokens(
   }
   return { tokens, source: `${swapContract}.pools@${endpointUrl}`, observedAt: new Date().toISOString(), poolCount, activePoolCount };
 }
+
+/**
+ * Union liquidity across multiple AMM/DEX pool contracts. Each contract is queried
+ * independently; a contract that fails to load is SKIPPED (its tokens remain "unknown"),
+ * never treated as "no liquidity". Returns the union plus which sources succeeded/failed,
+ * so a partial failure downgrades to "liquidity unknown" for the missing venue only.
+ */
+export async function fetchLiquidTokensMulti(
+  endpointUrl: string,
+  contracts: string[],
+  minReserveRaw: bigint = 1n,
+  timeoutMs = 15000,
+): Promise<LiquiditySnapshot & { sourcesOk: string[]; sourcesFailed: string[] }> {
+  const tokens = new Set<string>();
+  const sourcesOk: string[] = [];
+  const sourcesFailed: string[] = [];
+  let poolCount = 0;
+  let activePoolCount = 0;
+  for (const c of contracts) {
+    try {
+      const snap = await fetchLiquidTokens(endpointUrl, c, minReserveRaw, timeoutMs);
+      for (const t of snap.tokens) tokens.add(t);
+      poolCount += snap.poolCount;
+      activePoolCount += snap.activePoolCount;
+      sourcesOk.push(c);
+    } catch {
+      sourcesFailed.push(c); // liquidity for this venue is UNKNOWN, not "none"
+    }
+  }
+  return {
+    tokens,
+    source: `pools@${endpointUrl}[${sourcesOk.join(",") || "none"}]`,
+    observedAt: new Date().toISOString(),
+    poolCount,
+    activePoolCount,
+    sourcesOk,
+    sourcesFailed,
+  };
+}

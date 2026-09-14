@@ -20,6 +20,11 @@ export interface ProcessMeta {
   polledContract?: string;
 }
 
+/** Optional durable-persistence + evidence-aware routing gateway for protocol signals. */
+export interface ProtocolGateway {
+  handleProtocol(signal: AlertSignal): Promise<unknown>;
+}
+
 export interface PipelineDeps {
   cfg: Config;
   engine: DetectionEngine;
@@ -28,6 +33,8 @@ export interface PipelineDeps {
   metrics: Metrics;
   evidenceEnricher?: EvidenceEnricher;
   extraProcessors?: ExtraProcessor[];
+  /** when present, protocol signals are persisted + routed through the gateway (else router.route). */
+  gateway?: ProtocolGateway;
   logger?: Logger;
 }
 
@@ -97,7 +104,9 @@ export class Pipeline {
 
     const signals = this.d.engine.ingest(event);
     for (const sig of signals) {
-      await this.d.router.route(sig);
+      // Persist + evidence-aware route via the gateway when configured; else legacy router.
+      if (this.d.gateway) await this.d.gateway.handleProtocol(sig);
+      else await this.d.router.route(sig);
       if (sig.incident.severity === "CRITICAL") {
         await this.writeEvidence(sig.incident, event);
       }

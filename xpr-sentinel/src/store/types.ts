@@ -1,5 +1,74 @@
 import type { Incident } from "../types/incidents";
 
+/**
+ * Immutable, append-only record of a detection decision (delivered OR suppressed),
+ * persisted BEFORE notification routing. `id` is a source-independent idempotency key.
+ * Corrections are NEW records linked via `supersedes` — rows are never mutated.
+ */
+export interface DetectionRecord {
+  id: string;
+  chainId: string;
+  category: "protocol" | "scam";
+  subjectId: string;
+  campaignKey: string | null;
+  signalKind: string;
+  detectedAt: string;
+  blockNum: number | null;
+  trxId: string | null;
+  actionOrdinal: number | null;
+  globalSequence: string | null;
+  account: string;
+  contract: string | null;
+  action: string | null;
+  token: { contract: string; symbol: string; precision: number } | null;
+  ruleIds: string[];
+  ruleVersions: Record<string, string>;
+  severity: string;
+  classification: string;
+  confidence: number | null;
+  score: number;
+  scoreBreakdown: Record<string, number>;
+  signals: string[];
+  routingDecision: string;
+  routingReason: string;
+  routingPolicyVersion: string;
+  recipientCount: number | null;
+  eventCount: number | null;
+  dedupOf: string | null;
+  supersedes: string | null;
+  evidence: Record<string, unknown>;
+  sourceEvent: unknown;
+}
+
+export interface NotificationRecord {
+  detectionId: string;
+  channel: string;
+  status: "pending" | "delivered" | "failed" | "suppressed";
+  attempts: number;
+  firstAttemptAt: string;
+  lastAttemptAt: string;
+  deliveredAt: string | null;
+  lastError: string | null;
+}
+
+export interface AnalystLabel {
+  detectionId: string;
+  label: "true_positive" | "false_positive" | "benign_expected" | "insufficient_evidence";
+  reviewer: string;
+  reason: string;
+  labeledAt: string;
+}
+
+export interface DetectionQuery {
+  limit?: number;
+  offset?: number;
+  category?: string;
+  routingDecision?: string;
+  account?: string;
+  subjectId?: string;
+  since?: string;
+}
+
 export interface Cursor {
   /** last processed global_sequence (as string for portability). */
   lastGlobalSequence: string;
@@ -43,6 +112,24 @@ export interface Store {
   upsertIncident(i: Incident): Promise<void>;
   getIncident(id: string): Promise<Incident | null>;
   listIncidents(limit: number, offset: number): Promise<Incident[]>;
+
+  // durable detection decisions (append-only, idempotent)
+  /** Persist a detection decision. Returns true if newly inserted, false if it already existed. */
+  recordDetection(rec: DetectionRecord): Promise<boolean>;
+  getDetection(id: string): Promise<DetectionRecord | null>;
+  listDetections(q: DetectionQuery): Promise<DetectionRecord[]>;
+  countDetections(q: DetectionQuery): Promise<number>;
+
+  // notification idempotency ledger (restart/reconnect-safe)
+  /** Reserve a send for (detectionId, channel). Returns true only if a send should proceed
+   *  (no prior delivered/pending row, or a prior failed row eligible for retry). */
+  beginNotification(detectionId: string, channel: string, maxAttempts: number): Promise<boolean>;
+  completeNotification(detectionId: string, channel: string, status: "delivered" | "failed" | "suppressed", error?: string): Promise<void>;
+  getNotification(detectionId: string, channel: string): Promise<NotificationRecord | null>;
+
+  // analyst feedback (separate, append-only; never mutates detections)
+  addAnalystLabel(l: AnalystLabel): Promise<void>;
+  listAnalystLabels(detectionId: string): Promise<AnalystLabel[]>;
 
   // endpoint health snapshot (for API)
   setEndpointHealth(records: EndpointHealthRecord[]): Promise<void>;

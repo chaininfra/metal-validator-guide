@@ -82,6 +82,17 @@ export class AlertRouter {
 
   /** Route one alert signal to all configured sinks; returns the payload sent. */
   async route(signal: AlertSignal): Promise<AlertPayload> {
+    const { payload } = await this.deliver(signal);
+    return payload;
+  }
+
+  /**
+   * Deliver a signal to local sinks (always, for audit) and network sinks (when permitted).
+   * `opts.allowNetwork` lets an upstream evidence-aware gate veto network delivery; the
+   * router's own kill-switch / dedup / rate-limit remain as secondary gates. Returns whether
+   * a network sink actually delivered (for durable notification bookkeeping upstream).
+   */
+  async deliver(signal: AlertSignal, opts?: { allowNetwork?: boolean }): Promise<{ payload: AlertPayload; deliveredNetwork: boolean }> {
     const payload = buildAlertPayload(signal.incident, signal.triggerEvent, signal.kind, signal.reason, this.state, this.cfg);
     if (this.shadow) payload.reason = `[SHADOW] ${payload.reason}`;
     const sig = `${payload.severity}|${payload.status}|${payload.triggeredRules.join(",")}|${payload.signalKind}`;
@@ -92,8 +103,9 @@ export class AlertRouter {
     const nowMs = Date.now();
     const killed = !this.alertsEnabled();
     const deduped = prev === sig;
-    // network delivery gate (kill switch, dedup, rate limit). Local sinks + evidence unaffected.
-    let networkAllowed = !killed && !deduped;
+    const gateAllows = opts?.allowNetwork !== false; // default true (backward compatible)
+    // network delivery gate (upstream policy, kill switch, dedup, rate limit). Local sinks + evidence unaffected.
+    let networkAllowed = gateAllows && !killed && !deduped;
     if (networkAllowed && this.rateLimited(payload.incidentId, nowMs)) {
       networkAllowed = false;
       this.metrics?.inc?.("xpr_sentinel_alerts_rate_limited_total");
@@ -105,7 +117,7 @@ export class AlertRouter {
     await Promise.all(
       this.sinks.map(async (s) => {
         const isLocal = LOCAL_SINKS.has(s.name);
-        if (!isLocal && !networkAllowed) return; // suppressed/deduped/rate-limited network sink
+        if (!isLocal && !networkAllowed) return; // suppressed/deduped/rate-limited/policy network sink
         try {
           await s.send(payload);
           if (!isLocal) deliveredNetwork = true;
@@ -116,6 +128,6 @@ export class AlertRouter {
       }),
     );
     if (deliveredNetwork) this.recordDelivery(payload.incidentId, nowMs);
-    return payload;
+    return { payload, deliveredNetwork };
   }
 }

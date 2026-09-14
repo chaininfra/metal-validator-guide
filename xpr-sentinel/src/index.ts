@@ -17,7 +17,10 @@ import type { HyperionAction } from "./chain/decoder";
 import { RULE_DOCS } from "./detect/ruleDocs";
 import { ScamEngine } from "./scam/engine";
 import { buildScamApi } from "./scam/api";
-import { fetchLiquidTokens } from "./scam/liquidity";
+import { fetchLiquidTokensMulti } from "./scam/liquidity";
+import { NotificationGateway } from "./alert/gateway";
+import { postJson } from "./alert/sinks/webhook";
+import type { Campaign } from "./scam/types";
 import { Logger, rootLogger } from "./util/logger";
 import type { NormalizedEvent } from "./types/events";
 
@@ -64,10 +67,15 @@ async function main() {
       const ep = endpoints.pick();
       if (!ep) return;
       try {
-        const snap = await fetchLiquidTokens(ep.url, liq.swapContract, BigInt(liq.minReserveRaw ?? 1));
-        scam.setLiquidityTokens(snap.tokens, { source: snap.source, observedAt: snap.observedAt });
-        metrics.setGauge("xpr_sentinel_scam_liquid_tokens", snap.tokens.size);
-        log.info("liquidity snapshot loaded", { tokens: snap.tokens.size, activePools: snap.activePoolCount, source: snap.source });
+        const contracts = [liq.swapContract, ...(liq.extraSwapContracts ?? [])];
+        const snap = await fetchLiquidTokensMulti(ep.url, contracts, BigInt(liq.minReserveRaw ?? 1));
+        // Only mark liquidity loaded if the PRIMARY venue succeeded (else keep "unknown").
+        if (snap.sourcesOk.includes(liq.swapContract)) {
+          scam.setLiquidityTokens(snap.tokens, { source: snap.source, observedAt: snap.observedAt });
+          metrics.setGauge("xpr_sentinel_scam_liquid_tokens", snap.tokens.size);
+        }
+        if (snap.sourcesFailed.length) metrics.inc("xpr_sentinel_liquidity_source_failures_total", { count: String(snap.sourcesFailed.length) });
+        log.info("liquidity snapshot loaded", { tokens: snap.tokens.size, activePools: snap.activePoolCount, sourcesOk: snap.sourcesOk, sourcesFailed: snap.sourcesFailed });
       } catch (e) {
         log.warn("liquidity refresh failed; noLiquidity stays unset until data loads", { error: String(e) });
       }
@@ -77,13 +85,37 @@ async function main() {
     timer.unref?.();
   }
 
+  // ---- Durable persistence + evidence-aware Telegram routing gateway ----
+  // Every detection (protocol + scam, delivered OR suppressed) is persisted BEFORE routing.
+  // The gateway is the single Telegram delivery authority (idempotent, restart-safe).
+  const shadow = cfg.pilot.env === "shadow" || cfg.pilot.alertMode === "test";
+  const deliverScamTelegram = async (c: Campaign): Promise<boolean> => {
+    if (shadow || !cfg.alerts.telegram.botToken || !cfg.alerts.telegram.chatId) return false;
+    const dom = c.primaryDomain ? c.primaryDomain.replace(/\./g, "[.]") : "none";
+    const rate = c.rateInsufficientSample ? "insufficient sample" : `${c.transfersPerMinute}/min`;
+    const text = `${c.severity} — Scam/phishing campaign (${c.classification}, conf ${c.confidence})\n` +
+      `sender ${c.sender} token ${c.representativeQuantity}@${c.tokenContract} [${c.symbolStatus}]\n` +
+      `recipients ${c.recipientCount} rate ${rate} domain ${dom} (${c.domainVerdict ?? "none"})\n` +
+      `signals: ${c.signals.join(", ")}\nDo not open the URL or connect a wallet. Receiving a token != interaction.`;
+    await postJson(`https://api.telegram.org/bot${cfg.alerts.telegram.botToken}/sendMessage`,
+      { chat_id: cfg.alerts.telegram.chatId, text }, cfg.alerts.retry);
+    return true;
+  };
+  const gateway = new NotificationGateway({
+    cfg, store, metrics, logger: log,
+    deliverProtocol: async (signal, allowNetwork) => (await router.deliver(signal, { allowNetwork })).deliveredNetwork,
+    deliverScam: deliverScamTelegram,
+  });
+  scam.setRecorder((c, kind) => gateway.handleScam(c, kind).then(() => undefined));
+
   const scamProcessor = async (event: NormalizedEvent) => {
+    // ingest() persists every campaign state change (incl. suppressed) + delivers via the gateway.
     const sigs = await scam.ingest(event);
-    for (const s of sigs) await scam.route(s);
+    for (const s of sigs) await scam.route(s); // local console + evidence bundle (Telegram handled by gateway)
   };
 
   const pipeline = new Pipeline({
-    cfg, engine, store, router, metrics,
+    cfg, engine, store, router, metrics, gateway,
     evidenceEnricher: async (incident, triggering) => liveEnrich(cfg, incident, triggering, endpoints),
     extraProcessors: [scamProcessor],
   });
@@ -117,7 +149,7 @@ async function main() {
       await pipeline.processAction(a, { endpointName: batch.endpointName, retrievedAt: batch.retrievedAt, libBlock: batch.libBlock, polledContract: batch.polledContract });
     }
     // advance incident LIB promotion + persist cursor
-    for (const sig of engine.promote(batch.libBlock)) await router.route(sig);
+    for (const sig of engine.promote(batch.libBlock)) await gateway.handleProtocol(sig);
     await pipeline.persistCursor();
   }, startAfter, undefined, metrics);
 
@@ -147,7 +179,7 @@ async function main() {
             else metrics.inc("xpr_sentinel_ship_undecodable_actions_total");
             await pipeline.processAction(shipToHyperion(a, b.lib), { endpointName: "ship:chaininfra", retrievedAt: new Date().toISOString(), libBlock: b.lib, polledContract: a.account });
           }
-          for (const sig of engine.promote(b.lib)) await router.route(sig);
+          for (const sig of engine.promote(b.lib)) await gateway.handleProtocol(sig);
           await pipeline.persistCursor();
         },
       },

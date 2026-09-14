@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import type { Cursor, EndpointHealthRecord, Store } from "./types";
+import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery } from "./types";
 import type { Incident } from "../types/incidents";
 
 /**
@@ -17,6 +17,9 @@ export class PostgresStore implements Store {
     await this.pool.query("SELECT 1");
     await this.pool.query("SELECT 1 FROM seen_actions LIMIT 1").catch(() => {
       throw new Error("PostgresStore: schema missing. Run migrations (npm run migrate).");
+    });
+    await this.pool.query("SELECT 1 FROM detections LIMIT 1").catch(() => {
+      throw new Error("PostgresStore: detections schema missing. Run migrations (npm run migrate) to apply 002_alerts.sql.");
     });
   }
   async close(): Promise<void> {
@@ -104,4 +107,139 @@ export class PostgresStore implements Store {
       lastCheck: new Date(r.last_check).toISOString(), lastError: r.last_error ?? undefined,
     }));
   }
+
+  async recordDetection(d: DetectionRecord): Promise<boolean> {
+    const res = await this.pool.query(
+      `INSERT INTO detections(
+         id, chain_id, category, subject_id, campaign_key, signal_kind, detected_at,
+         block_num, trx_id, action_ordinal, global_sequence, account, contract, action,
+         token_contract, token_symbol, token_precision, rule_ids, rule_versions, severity,
+         classification, confidence, score, score_breakdown, signals, routing_decision,
+         routing_reason, routing_policy_version, recipient_count, event_count, dedup_of,
+         supersedes, evidence, source_event)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
+              $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        d.id, d.chainId, d.category, d.subjectId, d.campaignKey, d.signalKind, d.detectedAt,
+        d.blockNum, d.trxId, d.actionOrdinal, d.globalSequence, d.account, d.contract, d.action,
+        d.token?.contract ?? null, d.token?.symbol ?? null, d.token?.precision ?? null,
+        d.ruleIds, JSON.stringify(d.ruleVersions), d.severity, d.classification, d.confidence,
+        d.score, JSON.stringify(d.scoreBreakdown), d.signals, d.routingDecision, d.routingReason,
+        d.routingPolicyVersion, d.recipientCount, d.eventCount, d.dedupOf, d.supersedes,
+        JSON.stringify(d.evidence), JSON.stringify(d.sourceEvent),
+      ],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async getDetection(id: string): Promise<DetectionRecord | null> {
+    const res = await this.pool.query("SELECT * FROM detections WHERE id=$1", [id]);
+    if (res.rowCount === 0) return null;
+    return rowToDetection(res.rows[0]);
+  }
+
+  async listDetections(q: DetectionQuery): Promise<DetectionRecord[]> {
+    const { where, params } = detectionWhere(q);
+    const res = await this.pool.query(
+      `SELECT * FROM detections ${where} ORDER BY detected_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, Math.min(q.limit ?? 100, 1000), q.offset ?? 0],
+    );
+    return res.rows.map(rowToDetection);
+  }
+
+  async countDetections(q: DetectionQuery): Promise<number> {
+    const { where, params } = detectionWhere(q);
+    const res = await this.pool.query(`SELECT count(*)::int AS n FROM detections ${where}`, params);
+    return res.rows[0]?.n ?? 0;
+  }
+
+  async beginNotification(detectionId: string, channel: string, maxAttempts: number): Promise<boolean> {
+    // Insert a pending row; if one exists, only allow a retry when it previously FAILED
+    // and is under the attempt cap. Delivered/pending rows block re-send (restart-safe).
+    const ins = await this.pool.query(
+      `INSERT INTO notifications(detection_id, channel, status, attempts, first_attempt_at, last_attempt_at)
+       VALUES($1,$2,'pending',1,now(),now())
+       ON CONFLICT (detection_id, channel) DO NOTHING`,
+      [detectionId, channel],
+    );
+    if ((ins.rowCount ?? 0) > 0) return true; // freshly reserved
+    const upd = await this.pool.query(
+      `UPDATE notifications SET status='pending', attempts=attempts+1, last_attempt_at=now()
+       WHERE detection_id=$1 AND channel=$2 AND status='failed' AND attempts < $3
+       RETURNING 1`,
+      [detectionId, channel, maxAttempts],
+    );
+    return (upd.rowCount ?? 0) > 0;
+  }
+
+  async completeNotification(detectionId: string, channel: string, status: "delivered" | "failed" | "suppressed", error?: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE notifications SET status=$3, last_attempt_at=now(),
+         delivered_at=CASE WHEN $3='delivered' THEN now() ELSE delivered_at END,
+         last_error=$4
+       WHERE detection_id=$1 AND channel=$2`,
+      [detectionId, channel, status, error ?? null],
+    );
+  }
+
+  async getNotification(detectionId: string, channel: string): Promise<NotificationRecord | null> {
+    const res = await this.pool.query("SELECT * FROM notifications WHERE detection_id=$1 AND channel=$2", [detectionId, channel]);
+    if (res.rowCount === 0) return null;
+    const r = res.rows[0];
+    return {
+      detectionId: r.detection_id, channel: r.channel, status: r.status, attempts: Number(r.attempts),
+      firstAttemptAt: new Date(r.first_attempt_at).toISOString(), lastAttemptAt: new Date(r.last_attempt_at).toISOString(),
+      deliveredAt: r.delivered_at ? new Date(r.delivered_at).toISOString() : null, lastError: r.last_error ?? null,
+    };
+  }
+
+  async addAnalystLabel(l: AnalystLabel): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO analyst_labels(detection_id, label, reviewer, reason, labeled_at)
+       VALUES($1,$2,$3,$4,$5)`,
+      [l.detectionId, l.label, l.reviewer, l.reason, l.labeledAt],
+    );
+  }
+
+  async listAnalystLabels(detectionId: string): Promise<AnalystLabel[]> {
+    const res = await this.pool.query("SELECT * FROM analyst_labels WHERE detection_id=$1 ORDER BY labeled_at ASC", [detectionId]);
+    return res.rows.map((r) => ({
+      detectionId: r.detection_id, label: r.label, reviewer: r.reviewer, reason: r.reason,
+      labeledAt: new Date(r.labeled_at).toISOString(),
+    }));
+  }
+}
+
+function detectionWhere(q: DetectionQuery): { where: string; params: unknown[] } {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  const add = (sql: string, val: unknown) => { params.push(val); clauses.push(sql.replace("$?", `$${params.length}`)); };
+  if (q.category) add("category=$?", q.category);
+  if (q.routingDecision) add("routing_decision=$?", q.routingDecision);
+  if (q.account) add("account=$?", q.account);
+  if (q.subjectId) add("subject_id=$?", q.subjectId);
+  if (q.since) add("detected_at >= $?", q.since);
+  return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
+}
+
+function rowToDetection(r: Record<string, any>): DetectionRecord {
+  return {
+    id: r.id, chainId: r.chain_id, category: r.category, subjectId: r.subject_id,
+    campaignKey: r.campaign_key ?? null, signalKind: r.signal_kind,
+    detectedAt: new Date(r.detected_at).toISOString(),
+    blockNum: r.block_num !== null ? Number(r.block_num) : null,
+    trxId: r.trx_id ?? null, actionOrdinal: r.action_ordinal !== null ? Number(r.action_ordinal) : null,
+    globalSequence: r.global_sequence !== null ? String(r.global_sequence) : null,
+    account: r.account, contract: r.contract ?? null, action: r.action ?? null,
+    token: r.token_contract ? { contract: r.token_contract, symbol: r.token_symbol, precision: Number(r.token_precision) } : null,
+    ruleIds: r.rule_ids ?? [], ruleVersions: r.rule_versions ?? {}, severity: r.severity,
+    classification: r.classification, confidence: r.confidence !== null ? Number(r.confidence) : null,
+    score: Number(r.score), scoreBreakdown: r.score_breakdown ?? {}, signals: r.signals ?? [],
+    routingDecision: r.routing_decision, routingReason: r.routing_reason, routingPolicyVersion: r.routing_policy_version,
+    recipientCount: r.recipient_count !== null ? Number(r.recipient_count) : null,
+    eventCount: r.event_count !== null ? Number(r.event_count) : null,
+    dedupOf: r.dedup_of ?? null, supersedes: r.supersedes ?? null,
+    evidence: r.evidence ?? {}, sourceEvent: r.source_event ?? {},
+  };
 }

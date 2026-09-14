@@ -22,7 +22,12 @@ interface CampaignInternal extends Campaign {
   lastSeenMs: number;
   emittedSeverity: string;
   crossedThresholds: Set<number>;
+  /** last routing-relevant decision shape, to record state changes (incl. suppressed) exactly once. */
+  lastDecisionKey?: string;
 }
+
+/** Called for every routing-relevant campaign state change (delivered or suppressed) for durable persistence. */
+export type CampaignRecorder = (c: Campaign, kind: string) => Promise<void>;
 
 const RESURGENCE_GAP_MS = 6 * 3600 * 1000;
 
@@ -55,6 +60,13 @@ export class ScamEngine {
     this.liquidityTokens = s;
     this.liquidityLoaded = true;
     this.liquidityProvenance = provenance ?? { source: "unspecified", observedAt: new Date().toISOString() };
+  }
+
+  /** Wire durable persistence + evidence-aware delivery. When set, the engine does NOT send
+   *  Telegram itself (the gateway becomes the single delivery authority). */
+  private recorder?: CampaignRecorder;
+  setRecorder(fn: CampaignRecorder) {
+    this.recorder = fn;
   }
 
   private tokenKey(e: NormalizedEvent): string {
@@ -247,6 +259,18 @@ export class ScamEngine {
       // keep threshold set consistent with current count so future updates only fire on NEW crossings
       for (const t of thresholds) if (c.recipientCount >= t) c.crossedThresholds.add(t);
     }
+
+    // Durable persistence hook: record EVERY routing-relevant state change (including
+    // suppressed/INFORMATIONAL) exactly once. The gateway persists before any delivery.
+    if (this.recorder) {
+      const bucket = thresholds.filter((t) => c.recipientCount >= t).reduce((a, b) => Math.max(a, b), 0);
+      const decisionKey = `${c.severity}|${c.classification}|${[...c.signals].sort().join(",")}|${bucket}`;
+      if (decisionKey !== c.lastDecisionKey) {
+        c.lastDecisionKey = decisionKey;
+        const kind = signals[0]?.kind ?? "SUPPRESSED";
+        await this.recorder(publicView(c), kind);
+      }
+    }
     return signals;
   }
 
@@ -274,6 +298,9 @@ export class ScamEngine {
       return;
     }
     const shadow = this.cfg.pilot.env === "shadow" || this.cfg.pilot.alertMode === "test";
+    // When a recorder (gateway) is wired, IT is the single Telegram delivery authority
+    // (evidence-aware + durably idempotent). The engine only does local audit + evidence here.
+    if (this.recorder) return;
     // Production: deliver to the same production channel (Telegram) as protocol incidents.
     if (!shadow && this.cfg.alerts.telegram.botToken && this.cfg.alerts.telegram.chatId) {
       const dom = c.primaryDomain ? c.primaryDomain.replace(/\./g, "[.]") : "none";

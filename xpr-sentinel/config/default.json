@@ -249,6 +249,10 @@
     "rateLimit": {
       "maxPerMinute": 30,
       "maxPerIncidentPerHour": 6
+    },
+    "digest": {
+      "enabled": false,
+      "intervalSec": 3600
     }
   },
   "storage": {
@@ -368,6 +372,7 @@
     "liquidity": {
       "enabled": true,
       "swapContract": "proton.swaps",
+      "extraSwapContracts": [],
       "refreshSec": 900,
       "minReserveRaw": 1
     },

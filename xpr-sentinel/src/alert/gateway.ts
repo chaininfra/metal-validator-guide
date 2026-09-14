@@ -1,0 +1,138 @@
+/**
+ * NotificationGateway — the single junction where every detection is DURABLY PERSISTED
+ * (append-only) BEFORE any notification routing, and where evidence-aware Telegram
+ * delivery is decided and executed idempotently.
+ *
+ * Guarantees:
+ *  - Every detection (delivered or suppressed) is written to `detections` first.
+ *  - Idempotent by source-independent detection id: SHIP/Hyperion overlap, reconnects and
+ *    restarts cannot create duplicate detections.
+ *  - Telegram delivery is guarded by the durable `notifications` ledger, so a delivered
+ *    alert is never re-sent after a restart; failures are recorded and retried safely.
+ *  - Kill switch and shadow mode suppress network delivery but never persistence.
+ */
+import type { Config } from "../config";
+import type { Store } from "../store/types";
+import type { Metrics } from "../api/metrics";
+import type { AlertSignal } from "../detect/engine";
+import type { Campaign } from "../scam/types";
+import { Logger } from "../util/logger";
+import { protocolDraft, scamDraft, type DetectionDraft } from "../detect/records";
+
+export interface GatewayResult {
+  detectionId: string;
+  persisted: boolean;
+  deduped: boolean;
+  delivered: boolean;
+  routingDecision: string;
+  reasonCode: string;
+}
+
+export interface GatewayDeps {
+  cfg: Config;
+  store: Store;
+  metrics: Metrics;
+  logger?: Logger;
+  /** Deliver a protocol signal; allowNetwork gates network sinks. Returns whether a network sink delivered. */
+  deliverProtocol?: (signal: AlertSignal, allowNetwork: boolean) => Promise<boolean>;
+  /** Deliver a scam campaign to Telegram. Returns whether delivery succeeded. */
+  deliverScam?: (c: Campaign) => Promise<boolean>;
+}
+
+const TELEGRAM_CHANNEL = "telegram";
+
+export class NotificationGateway {
+  private log: Logger;
+  constructor(private d: GatewayDeps) {
+    this.log = (d.logger ?? new Logger()).child("gateway");
+  }
+
+  private shadow(): boolean {
+    return this.d.cfg.pilot.env === "shadow" || this.d.cfg.pilot.alertMode === "test";
+  }
+  private killed(): boolean {
+    return this.d.cfg.pilot.alertsEnabled === false;
+  }
+
+  async handleProtocol(signal: AlertSignal): Promise<GatewayResult> {
+    const draft = protocolDraft(signal, this.d.cfg);
+    return this.finalize(draft, "protocol", (allowNetwork) =>
+      this.d.deliverProtocol ? this.d.deliverProtocol(signal, allowNetwork) : Promise.resolve(false),
+    );
+  }
+
+  async handleScam(c: Campaign, kind: string): Promise<GatewayResult> {
+    const draft = scamDraft(c, kind, this.d.cfg);
+    return this.finalize(draft, "scam", (allowNetwork) =>
+      allowNetwork && this.d.deliverScam ? this.d.deliverScam(c) : Promise.resolve(false),
+    );
+  }
+
+  /** Persist (append-only) then apply evidence-aware, idempotent delivery. */
+  private async finalize(
+    draft: DetectionDraft,
+    category: "protocol" | "scam",
+    deliver: (allowNetwork: boolean) => Promise<boolean>,
+  ): Promise<GatewayResult> {
+    const rec = draft.record;
+    const killed = this.killed();
+    const shadow = this.shadow();
+
+    // Reason/decision reflects kill switch + shadow before persistence (persistence always happens).
+    if (draft.deliverNow && killed) { rec.routingDecision = "kill_switch"; rec.routingReason = "kill_switch"; }
+    else if (draft.deliverNow && shadow) { rec.routingDecision = "persist_only"; rec.routingReason = "shadow_mode"; }
+
+    const inserted = await this.d.store.recordDetection(rec);
+    this.d.metrics.inc("xpr_sentinel_detections_persisted_total", { category, decision: rec.routingDecision });
+    this.d.metrics.inc("xpr_sentinel_routing_decisions_total", { category, reason: rec.routingReason });
+
+    const wantDeliver = draft.deliverNow && !killed && !shadow;
+
+    if (!inserted) {
+      // Same detection id already persisted (dual-source overlap / restart) — never create a
+      // duplicate. But a prior FAILED delivery may still be retried (idempotently).
+      this.d.metrics.inc("xpr_sentinel_detections_deduped_total", { category });
+      if (wantDeliver) {
+        const delivered = await this.tryDeliver(rec.id, deliver);
+        if (delivered !== null) return { detectionId: rec.id, persisted: false, deduped: true, delivered, routingDecision: "delivered", reasonCode: rec.routingReason };
+      }
+      return { detectionId: rec.id, persisted: false, deduped: true, delivered: false, routingDecision: "deduped", reasonCode: rec.routingReason };
+    }
+
+    if (!wantDeliver) {
+      await deliver(false); // local audit only (no network)
+      this.d.metrics.inc("xpr_sentinel_notifications_total", { channel: TELEGRAM_CHANNEL, status: "suppressed" });
+      return { detectionId: rec.id, persisted: true, deduped: false, delivered: false, routingDecision: rec.routingDecision, reasonCode: rec.routingReason };
+    }
+
+    const delivered = await this.tryDeliver(rec.id, deliver);
+    if (delivered === null) {
+      await deliver(false); // idempotent skip (already delivered/pending) — local audit only
+      this.d.metrics.inc("xpr_sentinel_notifications_total", { channel: TELEGRAM_CHANNEL, status: "skipped_idempotent" });
+      return { detectionId: rec.id, persisted: true, deduped: false, delivered: false, routingDecision: "delivered", reasonCode: rec.routingReason };
+    }
+    return { detectionId: rec.id, persisted: true, deduped: false, delivered, routingDecision: "delivered", reasonCode: rec.routingReason };
+  }
+
+  /**
+   * Durable, restart-safe delivery. Returns:
+   *  - true/false: an attempt was made (delivered/failed) — result recorded.
+   *  - null: no attempt (already delivered or a pending/failed row past the retry cap).
+   */
+  private async tryDeliver(detectionId: string, deliver: (allowNetwork: boolean) => Promise<boolean>): Promise<boolean | null> {
+    const maxAttempts = this.d.cfg.alerts.retry.maxAttempts ?? 3;
+    const shouldSend = await this.d.store.beginNotification(detectionId, TELEGRAM_CHANNEL, maxAttempts);
+    if (!shouldSend) return null;
+    let delivered = false;
+    try {
+      delivered = await deliver(true);
+      await this.d.store.completeNotification(detectionId, TELEGRAM_CHANNEL, delivered ? "delivered" : "failed", delivered ? undefined : "sink reported not delivered");
+    } catch (e) {
+      await this.d.store.completeNotification(detectionId, TELEGRAM_CHANNEL, "failed", String(e));
+      this.log.warn("notification delivery failed", { detectionId, error: String(e) });
+      delivered = false;
+    }
+    this.d.metrics.inc("xpr_sentinel_notifications_total", { channel: TELEGRAM_CHANNEL, status: delivered ? "delivered" : "failed" });
+    return delivered;
+  }
+}

@@ -1,4 +1,4 @@
-import type { Cursor, EndpointHealthRecord, Store } from "./types";
+import type { Cursor, EndpointHealthRecord, Store, DetectionRecord, NotificationRecord, AnalystLabel, DetectionQuery } from "./types";
 import type { Incident } from "../types/incidents";
 
 /** In-memory store for tests, replay, and lightweight local runs. */
@@ -7,6 +7,9 @@ export class MemoryStore implements Store {
   private cursor: Cursor | null = null;
   private incidents = new Map<string, Incident>();
   private health: EndpointHealthRecord[] = [];
+  private detections = new Map<string, DetectionRecord>();
+  private notifications = new Map<string, NotificationRecord>();
+  private labels: AnalystLabel[] = [];
 
   async init(): Promise<void> {
     /* no-op */
@@ -47,6 +50,62 @@ export class MemoryStore implements Store {
   }
   async getEndpointHealth(): Promise<EndpointHealthRecord[]> {
     return this.health.map((r) => ({ ...r }));
+  }
+
+  async recordDetection(d: DetectionRecord): Promise<boolean> {
+    if (this.detections.has(d.id)) return false;
+    this.detections.set(d.id, structuredCloneSafe(d));
+    return true;
+  }
+  async getDetection(id: string): Promise<DetectionRecord | null> {
+    return this.detections.has(id) ? structuredCloneSafe(this.detections.get(id)!) : null;
+  }
+  async listDetections(q: DetectionQuery): Promise<DetectionRecord[]> {
+    let all = [...this.detections.values()];
+    if (q.category) all = all.filter((d) => d.category === q.category);
+    if (q.routingDecision) all = all.filter((d) => d.routingDecision === q.routingDecision);
+    if (q.account) all = all.filter((d) => d.account === q.account);
+    if (q.subjectId) all = all.filter((d) => d.subjectId === q.subjectId);
+    if (q.since) all = all.filter((d) => d.detectedAt >= q.since!);
+    all.sort((a, b) => (a.detectedAt < b.detectedAt ? 1 : -1));
+    return all.slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 100)).map(structuredCloneSafe);
+  }
+  async countDetections(q: DetectionQuery): Promise<number> {
+    return (await this.listDetections({ ...q, limit: Number.MAX_SAFE_INTEGER, offset: 0 })).length;
+  }
+
+  async beginNotification(detectionId: string, channel: string, maxAttempts: number): Promise<boolean> {
+    const k = `${detectionId}|${channel}`;
+    const existing = this.notifications.get(k);
+    const now = new Date().toISOString();
+    if (!existing) {
+      this.notifications.set(k, { detectionId, channel, status: "pending", attempts: 1, firstAttemptAt: now, lastAttemptAt: now, deliveredAt: null, lastError: null });
+      return true;
+    }
+    if (existing.status === "failed" && existing.attempts < maxAttempts) {
+      existing.status = "pending"; existing.attempts += 1; existing.lastAttemptAt = now;
+      return true;
+    }
+    return false;
+  }
+  async completeNotification(detectionId: string, channel: string, status: "delivered" | "failed" | "suppressed", error?: string): Promise<void> {
+    const k = `${detectionId}|${channel}`;
+    const r = this.notifications.get(k);
+    if (!r) return;
+    r.status = status; r.lastAttemptAt = new Date().toISOString();
+    if (status === "delivered") r.deliveredAt = r.lastAttemptAt;
+    r.lastError = error ?? null;
+  }
+  async getNotification(detectionId: string, channel: string): Promise<NotificationRecord | null> {
+    const r = this.notifications.get(`${detectionId}|${channel}`);
+    return r ? { ...r } : null;
+  }
+
+  async addAnalystLabel(l: AnalystLabel): Promise<void> {
+    this.labels.push({ ...l });
+  }
+  async listAnalystLabels(detectionId: string): Promise<AnalystLabel[]> {
+    return this.labels.filter((l) => l.detectionId === detectionId).map((l) => ({ ...l }));
   }
 }
 

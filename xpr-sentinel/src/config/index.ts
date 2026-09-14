@@ -88,6 +88,8 @@ const ConfigSchema = z.object({
     pagerduty: z.object({ routingKey: z.string() }),
     retry: z.object({ maxAttempts: z.number().int().positive(), baseMs: z.number().int().positive(), maxMs: z.number().int().positive() }),
     rateLimit: z.object({ maxPerMinute: z.number().int().positive(), maxPerIncidentPerHour: z.number().int().positive() }).optional(),
+    // Optional periodic digest of persist-only (suppressed) detections. Disabled by default.
+    digest: z.object({ enabled: z.boolean(), intervalSec: z.number().int().positive() }).optional(),
   }),
   storage: z.object({
     driver: z.enum(["memory", "postgres"]),
@@ -148,7 +150,11 @@ const ConfigSchema = z.object({
     // Queried read-only from the configured RPC endpoints only (never token-supplied URLs).
     liquidity: z.object({
       enabled: z.boolean(),
-      swapContract: z.string(),      // AMM contract holding the pools table (Metal X: proton.swaps)
+      swapContract: z.string(),      // primary AMM contract holding the pools table (Metal X: proton.swaps)
+      // Additional VERIFIED pool contracts to union (e.g. a confirmed order-book/DEX table).
+      // Empty by default: an unverified venue is never added — a missing venue means
+      // "liquidity unknown" for its tokens, never "no liquidity".
+      extraSwapContracts: z.array(z.string()).optional(),
       refreshSec: z.number().int().positive(),
       minReserveRaw: z.number().int().nonnegative().optional(), // ignore dust pools below this raw reserve
     }).optional(),

@@ -9,7 +9,8 @@
   },
   "main": "dist/index.js",
   "bin": {
-    "xpr-sentinel": "dist/index.js"
+    "xpr-sentinel": "dist/index.js",
+    "xpr-sentinel-label": "dist/cli/label.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -25,7 +26,9 @@
     "scam-report": "tsx src/replay/scam-report.ts",
     "pilot-report": "tsx src/replay/pilot-report.ts",
     "replay:xprdrops": "tsx src/replay/xprdrops.ts",
-    "test-alert": "tsx src/replay/test-alert.ts"
+    "test-alert": "tsx src/replay/test-alert.ts",
+    "label": "node dist/cli/label.js",
+    "routing-backtest": "tsx src/replay/routing-backtest.ts"
   },
   "dependencies": {
     "pg": "^8.13.1",
