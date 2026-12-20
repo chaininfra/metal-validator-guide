@@ -1,0 +1,158 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xpr-sentinel-config
+data:
+  default.json: |
+    {
+      "chain": {
+        "chainId": "384da888112027f0321850a169f737c33e53b388aad48b5adace4bab97f437e0",
+        "explorerAccountUrl": "https://explorer.xprnetwork.org/account/",
+        "explorerTxUrl": "https://explorer.xprnetwork.org/transaction/",
+        "endpoints": [
+          { "name": "protonuk", "url": "https://proton.protonuk.io", "priority": 10 },
+          { "name": "eosamsterdam", "url": "https://proton.eu.eosamsterdam.net", "priority": 20 },
+          { "name": "eosiomadrid", "url": "https://proton-api.eosiomadrid.io", "priority": 30 },
+          { "name": "greymass", "url": "https://proton.greymass.com", "priority": 40 }
+        ],
+        "pollIntervalMs": 1500,
+        "actionsPerPoll": 200,
+        "healthCheckIntervalMs": 15000,
+        "backoff": { "baseMs": 500, "maxMs": 30000, "factor": 2 }
+      },
+      "monitoredContracts": [
+        "proton.swaps",
+        "lending.loan",
+        "eosio.token",
+        "xtokens",
+        "xmd.token",
+        "loan.token",
+        "webauthn",
+        "eosio",
+        "blocklist"
+      ],
+      "detection": {
+        "windows": {
+          "pairWindowSec": 120,
+          "multiAssetWindowSec": 300,
+          "probeEscalationWindowSec": 900,
+          "downstreamLendingWindowSec": 1800
+        },
+        "freshAccountMaxAgeSec": 86400,
+        "probeEscalationFactor": 100,
+        "multiAssetMinDistinct": 3,
+        "poolDrain": {
+          "pctOneMin": 1.0,
+          "pctFiveMin": 5.0,
+          "absoluteUnitThresholds": {}
+        },
+        "accounting": {
+          "tolerancePct": 0.5,
+          "toleranceAbsoluteBaseUnits": "0"
+        },
+        "nonPositiveActions": {
+          "proton.swaps": ["withdraw", "deposit", "liquidityadd", "liquidityrmv", "makeorder1", "takeorder1"],
+          "lending.loan": ["borrow", "redeem", "withdraw"],
+          "eosio.token": ["issue", "retire", "transfer"],
+          "xtokens": ["issue", "retire", "transfer"],
+          "xmd.token": ["issue", "retire", "transfer"],
+          "loan.token": ["issue", "retire", "transfer"]
+        },
+        "negativeAllowlist": [
+          {
+            "contract": "example.contract",
+            "action": "settle",
+            "justification": "Protocol PnL settlement legitimately nets negative deltas; documented exemption."
+          }
+        ],
+        "securitySensitiveActions": {
+          "eosio": ["setcode", "setabi", "updateauth", "linkauth", "unlinkauth"],
+          "proton.swaps": ["setpaused", "stoppool", "startpool"],
+          "lending.loan": ["set.oracle", "setglobalcf", "set.enabled", "delborrow", "delshares"],
+          "blocklist": ["adduser", "removeuser", "pausebl"],
+          "eosio.msig": ["propose", "approve", "exec", "cancel"],
+          "eosio.wrap": ["exec"]
+        }
+      },
+      "scoring": {
+        "weights": {
+          "nonPositiveInput": 100,
+          "negPosPair": 100,
+          "accountingDivergence": 100,
+          "withdrawalWithoutDeposit": 80,
+          "poolDrainOneMin": 80,
+          "multiAsset": 40,
+          "freshAccount": 20,
+          "probeToDrain": 60,
+          "immediateExchangeTransfer": 30,
+          "blocklistedStillMoving": 100
+        },
+        "thresholds": { "critical": 100, "high": 70, "medium": 40 }
+      },
+      "alerts": {
+        "console": true,
+        "jsonLog": true,
+        "webhookUrl": "",
+        "slackWebhookUrl": "",
+        "telegram": { "botToken": "", "chatId": "" },
+        "pagerduty": { "routingKey": "" },
+        "retry": { "maxAttempts": 4, "baseMs": 250, "maxMs": 5000 }
+      },
+      "storage": {
+        "driver": "memory",
+        "postgresUrl": ""
+      },
+      "evidence": {
+        "dir": "./evidence",
+        "enabled": true
+      },
+      "scam": {
+        "enabled": true,
+        "evidenceDir": "./evidence/scams",
+        "trustedTokens": [
+          { "contract": "eosio.token", "symbol": "XPR", "precision": 4, "project": "XPR Network (native)" },
+          { "contract": "xtokens", "symbol": "XUSDC", "precision": 6, "project": "XPR bridged USDC" },
+          { "contract": "xmd.token", "symbol": "XMD", "precision": 6, "project": "Metal Dollar" },
+          { "contract": "xtokens", "symbol": "XBTC", "precision": 8, "project": "XPR bridged BTC" },
+          { "contract": "xtokens", "symbol": "XETH", "precision": 8, "project": "XPR bridged ETH" },
+          { "contract": "xtokens", "symbol": "XDOGE", "precision": 6, "project": "XPR bridged DOGE" },
+          { "contract": "xtokens", "symbol": "METAL", "precision": 8, "project": "Metal" },
+          { "contract": "loan.token", "symbol": "LOAN", "precision": 4, "project": "Metal X LOAN" }
+        ],
+        "allowlistDomains": ["metalx.com", "xprnetwork.org", "metallicus.com", "docs.metalx.com"],
+        "allowlistSenders": [],
+        "verifiedCampaignSenders": [],
+        "denylistDomains": [],
+        "reputation": {
+          "googleSafeBrowsingKey": "",
+          "virusTotalKey": "",
+          "urlhausEnabled": false,
+          "phishtankEnabled": false,
+          "openphishEnabled": false,
+          "cacheTtlSec": 3600
+        },
+        "windows": { "tenMinRecipients": 10, "hourRecipients": 50, "dayRecipients": 250 },
+        "weights": {
+          "externalClaimUrl": 25,
+          "recipients10in10m": 25,
+          "recipients50in1h": 30,
+          "identicalMemo": 20,
+          "rewardMismatch": 30,
+          "untrustedDomain": 20,
+          "knownMaliciousDomain": 100,
+          "walletConnectOrCredential": 50,
+          "trustedSymbolImpersonation": 100,
+          "newUnverifiedToken": 20,
+          "noLiquidity": 15,
+          "unicodeConfusable": 40,
+          "allowlistedSender": -100,
+          "verifiedCampaign": -50
+        },
+        "thresholds": { "confirmed": 100, "high": 70, "suspicious": 40, "unverified": 20 },
+        "rewardMismatchUsd": 100
+      },
+      "api": {
+        "host": "0.0.0.0",
+        "port": 8080
+      }
+    }

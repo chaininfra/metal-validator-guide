@@ -1,0 +1,64 @@
+{
+  "record_type": "scam-campaign-reclassification",
+  "immutability_note": "Append-only audit record retained in version control. The original alert below is preserved verbatim and is NOT deleted or altered by this reclassification. Scam campaigns are held in-memory + HIGH+ evidence bundles (not in PostgreSQL); this file is the durable audit artifact for a MEDIUM-severity alert that wrote no evidence bundle.",
+  "reclassified_at": "2026-09-13",
+  "reclassified_by": "detection-quality fix fix(scam): prevent low-evidence token false positives",
+  "original_alert": {
+    "classification": "unverified-token (presented as Scam/phishing campaign)",
+    "severity": "MEDIUM",
+    "confidence": 0.28,
+    "sender": "metallicus",
+    "quantity": "720.00000000 XMT",
+    "contract": "xtokens",
+    "recipients": 1,
+    "reported_rate": "60/min",
+    "domain": "(null)",
+    "signals": ["unverified token", "no meaningful liquidity"],
+    "score_reconstruction": "35 = newUnverifiedToken(20) + noLiquidity(15); confidence 35/125 = 0.28"
+  },
+  "verdict": "FALSE POSITIVE — reclassified to INFORMATIONAL (suppressed). Not a scam/phishing campaign.",
+  "root_cause": [
+    "XMT (xtokens) was absent from the trusted-token registry, so newUnverifiedToken fired.",
+    "The liquidity/market source was never wired (setLiquidityTokens never called), so the liquidityTokens set was empty and noLiquidity fired for every untrusted token regardless of real markets.",
+    "Classification treated risk indicators (unverified token + no liquidity) as sufficient to declare a campaign at MEDIUM, with no requirement for actual phishing/campaign evidence.",
+    "transfersPerMinute extrapolated 60/min from a single transfer (span floored to 1/60 min).",
+    "Absent domain/verdict rendered as '(null)'."
+  ],
+  "onchain_verification": {
+    "source": "https://api.chaininfra.net (ChainInfra nodeos, read-only)",
+    "observed_at": "2026-09-13",
+    "get_currency_stats": {
+      "code": "xtokens",
+      "symbol": "XMT",
+      "issuer": "xtokens",
+      "precision": 8,
+      "supply": "12975642.21691220 XMT",
+      "max_supply": "66588888.00000000 XMT"
+    },
+    "markets_proton_swaps": [
+      { "pool": "XPRXMT", "active": true, "xmt_reserve": "176907.89037650 XMT", "paired": "19725653.5076 XPR @ eosio.token" },
+      { "pool": "XMTUSDC", "active": true, "xmt_reserve": "11527.25257245 XMT", "paired": "3549.497821 XUSDC @ xtokens" }
+    ],
+    "conclusion": "XMT is a verified, liquid token (issuer xtokens; deep XPR and XUSDC markets). It is neither unverified nor illiquid."
+  },
+  "verified_identity_added_to_registry": {
+    "contract": "xtokens",
+    "symbol": "XMT",
+    "precision": 8,
+    "issuer": "xtokens",
+    "registryVersion": "2026-09-13.1",
+    "note": "Identity is (contract, symbol, precision, issuer). A token sharing the XMT symbol under a different contract remains UNTRUSTED and is flagged COUNTERFEIT_SYMBOL. Never trusted by symbol alone. The metallicus sender and the xtokens contract were NOT globally whitelisted."
+  },
+  "corrective_changes": [
+    "Added verified XMT identity (contract+symbol+precision+issuer) to the versioned trusted-token registry.",
+    "Wired an authoritative on-chain liquidity source (proton.swaps pools, read-only) with source + observation timestamp; noLiquidity is only asserted when that data is loaded AND the token has no market.",
+    "Reworked classification: risk indicators alone are INFORMATIONAL; a scam/phishing campaign now requires genuine evidence (URL/domain to a non-official site, reward/value mismatch, coordinated mass distribution, repeated identical-memo distribution, symbol impersonation, confusables, malicious domain, or wallet-connect/credential request).",
+    "Known/official-sender context never bypasses hard detections (malicious domain, impersonation, wallet-connect, confusables).",
+    "Rate requires a minimum observation count and elapsed window; otherwise reported as 'insufficient sample' (no 60/min from one transfer).",
+    "Absent domain/verdict now render as 'none'."
+  ],
+  "remaining_risk_notes": [
+    "The noLiquidity indicator depends on the proton.swaps pools scan; tokens listed only on other venues (e.g. Alcor order books) are not yet counted as liquid. This can only UNDER-state liquidity (mark a real token illiquid), which is now a non-alerting risk indicator, not a campaign trigger — so it cannot re-create this false positive on its own.",
+    "Trusted-registry issuer is recorded but ingest-time matching uses (contract, symbol, precision) since the transfer action does not carry issuer; contract is the authoritative on-chain namespace."
+  ]
+}

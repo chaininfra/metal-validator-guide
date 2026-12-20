@@ -1,0 +1,49 @@
+{
+  "name": "xpr-sentinel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Defensive near-real-time exploit/accounting/drain monitoring for XPR Network (observe & alert only).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.4"
+  },
+  "main": "dist/index.js",
+  "bin": {
+    "xpr-sentinel": "dist/index.js",
+    "xpr-sentinel-label": "dist/cli/label.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "replay": "tsx src/replay/replay.ts",
+    "replay:built": "node dist/replay/replay.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint \"src\" \"test\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "migrate": "tsx src/store/migrate.ts",
+    "scam-report": "tsx src/replay/scam-report.ts",
+    "pilot-report": "tsx src/replay/pilot-report.ts",
+    "replay:xprdrops": "tsx src/replay/xprdrops.ts",
+    "test-alert": "tsx src/replay/test-alert.ts",
+    "label": "node dist/cli/label.js",
+    "routing-backtest": "tsx src/replay/routing-backtest.ts"
+  },
+  "dependencies": {
+    "pg": "^8.13.1",
+    "psl": "^1.9.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/pg": "^8.11.10",
+    "@types/psl": "^1.1.3",
+    "@typescript-eslint/eslint-plugin": "^8.12.2",
+    "@typescript-eslint/parser": "^8.12.2",
+    "eslint": "^9.13.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}
