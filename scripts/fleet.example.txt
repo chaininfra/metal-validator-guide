@@ -1,0 +1,4 @@
+# Validators to watch with check-fleet-versions.sh
+# Copy to fleet.txt and list one NodeID per line, then an optional label.
+NodeID-eLiuwZsfPBud7FKK6zDfwDwU7Utwn3tH  ChainInfra (metal-node-01)
+# NodeID-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  friend-validator

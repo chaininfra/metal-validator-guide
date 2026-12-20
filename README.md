@@ -310,6 +310,42 @@ sudo journalctl -u metalgo --no-pager
 
 The installer will detect the existing installation and upgrade automatically.
 
+### Automatic Upgrades (recommended)
+
+Install once and your node keeps itself on the MetalGo version approved in this repo
+([`approved-version.txt`](approved-version.txt)). No more logging in for every release.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chaininfra/metal-validator-guide/main/scripts/install-autoupdate.sh | sudo bash
+```
+
+Add `-s -- --upgrade-now` after `bash` to also upgrade right away if you're behind.
+
+How it works:
+
+- Every hour (with a random delay of up to 45 minutes) the node checks `approved-version.txt`.
+- If it's behind, it downloads that release **only from the official MetalBlockchain GitHub**,
+  verifies the sha256, stops metalgo cleanly and swaps the binary.
+- It waits for the node to be healthy with P, X and C bootstrapped. If it isn't within 30 minutes,
+  it **automatically rolls back** to the previous binary.
+- It never installs pre-releases or older versions, and it leaves a stopped node alone.
+
+Useful commands:
+
+```bash
+sudo metal-autoupgrade --check          # current vs approved, changes nothing
+sudo metal-autoupgrade                  # upgrade now if behind
+journalctl -u metal-autoupgrade         # history
+sudo nano /etc/metal-autoupgrade.conf   # optional ntfy alerts, timeout, paths
+```
+
+Remove it with `... install-autoupdate.sh | sudo bash -s -- --uninstall`.
+
+**Maintainers:** to roll out a release, change the version in `approved-version.txt` on `main`.
+To see who's still behind, run `scripts/check-fleet-versions.sh` on any node with a
+`fleet.txt` of NodeIDs (see `scripts/fleet.example.txt`). It reads versions from the node's
+peer table, so it needs no access to the other servers.
+
 ## Security Best Practices
 
 ### 1. System Updates
